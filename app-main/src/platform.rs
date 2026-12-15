@@ -1,0 +1,36 @@
+//! Betriebssystemfunktionen, die die Engine braucht; auf dem Rechner durch Attrappen ersetzbar.
+
+use std::any::Any;
+
+use wg_config::PickedGcode;
+
+pub type Camera = Box<dyn Any + Send>;
+pub type PickResult<T> = Result<Option<T>, String>;
+
+/// Graustufenbild der Kamera, dicht gepackt.
+pub struct CameraFrame {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<u8>,
+    pub rotation_degrees: u32,
+}
+
+pub trait Platform: Send + Sync + 'static {
+    /// App ist sichtbar (Fenster vorhanden)
+    fn is_foreground(&self) -> bool;
+    /// Kein Systemdialog und keine andere App liegt davor
+    fn has_focus(&self) -> bool;
+    /// Kennung des aktiven Netzwerks; ändert sich beim Wechsel WLAN ↔ Mobilfunk.
+    fn network_id(&self) -> Option<i64>;
+    fn has_camera_permission(&self) -> bool;
+    fn request_camera_permission(&self);
+    /// Startet die Kamera; sie läuft, bis der Rückgabewert verworfen wird. Beides blockiert.
+    /// `on_error` meldet einen späteren Ausfall, z. B. wenn eine andere App die Kamera übernimmt.
+    fn start_camera(
+        &self,
+        on_frame: Box<dyn FnMut(CameraFrame) + Send>,
+        on_error: Box<dyn FnOnce(String) + Send>,
+    ) -> Result<Camera, String>;
+    fn pick_image(&self, done: Box<dyn FnOnce(PickResult<Vec<u8>>) + Send>);
+    fn pick_gcode(&self, done: Box<dyn FnOnce(PickResult<PickedGcode>) + Send>);
+}

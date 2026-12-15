@@ -1,0 +1,27 @@
+[package]
+name = "printer-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+core-types = { workspace = true }
+eframe = { workspace = true, features = ["glow"] }
+egui = { workspace = true, features = ["default_fonts"] }
+tokio = { workspace = true }
+log = { workspace = true }
+# Ortszeit für voraussichtliches Druckende, Dateidatum und Konsole (std kennt keine Zeitzonen).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# winit übersetzt nur mit einem Plattform-Backend.
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { workspace = true, features = ["glow", "android-native-activity"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# „accesskit“, weil egui_kittest es in egui einschaltet und egui-winit dann dazu passen muss.
+eframe = { workspace = true, features = ["glow", "x11", "wayland", "accesskit"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.31", features = ["wgpu", "snapshot"] }
+image = { workspace = true }

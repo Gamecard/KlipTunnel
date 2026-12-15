@@ -1,0 +1,76 @@
+[package]
+name = "klipper_remote"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+core-types = { workspace = true }
+wg-tunnel = { workspace = true }
+wg-config = { workspace = true }
+moonraker-client = { workspace = true }
+tokio = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["fs", "test-util", "signal"] }
+hyper = { workspace = true, features = ["server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = { workspace = true }
+futures-util = { workspace = true }
+tokio-tungstenite = { workspace = true }
+image = { workspace = true }
+serde_json = { workspace = true }
+qrcode = { version = "0.14", default-features = false }
+tempfile = "3"
+
+[target.'cfg(target_os = "android")'.dependencies]
+printer-ui = { workspace = true }
+eframe = { workspace = true, features = ["glow", "android-native-activity"] }
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.14"
+jni = { version = "0.21", default-features = false }
+ndk-context = "0.1"
+
+[package.metadata.android]
+package = "de.rust.klipperremote"
+build_targets = ["aarch64-linux-android"]
+resources = "res"
+
+# cargo-apk 0.10 liest SDK-Versionen und App-Namen nur aus diesen Untertabellen; direkt unter
+# [package.metadata.android] würden sie stillschweigend ignoriert.
+[package.metadata.android.sdk]
+# Ab target 36 stellt Android die Zurück-Taste nur noch über eine Java-Rückrufklasse zu. Das Attribut zum
+# Abschalten (enableOnBackInvokedCallback) kennt cargo-apk nicht, deshalb bleibt target eine Stufe darunter.
+target_sdk_version = 35
+min_sdk_version = 36
+
+[package.metadata.android.application]
+label = "KlipTunnel"
+uses_cleartext_traffic = true
+icon = "@mipmap/ic_launcher"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+
+[package.metadata.android.application.activity]
+exported = true
+launch_mode = "singleTask"
+# Alle Änderungen selbst behandeln: winit kann im selben Prozess keine zweite Ereignisschleife starten.
+config_changes = "orientation|keyboard|keyboardHidden|navigation|screenLayout|screenSize|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale|colorMode|touchscreen|mcc|mnc"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_NETWORK_STATE"
+
+# Nur für den Live-Scan von WireGuard-QR-Codes; wird erst beim Start des Scanners erfragt.
+[[package.metadata.android.uses_permission]]
+name = "android.permission.CAMERA"
+
+[[package.metadata.android.uses_feature]]
+name = "android.hardware.camera"
+required = false
