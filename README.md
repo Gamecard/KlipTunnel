@@ -18,7 +18,7 @@ im Projekt.
 - **Dateien:** G-Code vom Handy hochladen, auf Wunsch gleich drucken, vorhandene Dateien starten
 - **Verbindung:** verbindet sich nach Netzwechsel oder Standby selbst neu, auch beim Wechsel zwischen WLAN und Mobilfunk
 
-Stand 0.1.0: im Android-16-Emulator gegen einen simulierten Drucker und einen WireGuard-Server unter Linux geprüft, noch
+Stand 0.1.1: im Android-16-Emulator gegen einen simulierten Drucker und einen WireGuard-Server unter Linux geprüft, noch
 nicht auf einem echten Handy und nicht an einem echten Drucker.
 
 Die App braucht Android 16 und ein Gerät mit 64-Bit-ARM-Prozessor.
@@ -34,7 +34,9 @@ auch der API-Schlüssel von Moonraker eintragen.
 **Von unterwegs:** Zu Hause muss ein WireGuard-Server laufen, zum Beispiel im Router oder auf einem Raspberry Pi. Dort
 einen neuen Zugang für das Handy anlegen. Der Server gibt ihn als QR-Code oder als `.conf`-Datei aus.
 
-1. Unter „Verbindung“ den QR-Code scannen, ein Bild davon öffnen oder den Text der Datei einfügen.
+1. Unter „Verbindung“ den QR-Code scannen, ein Bild davon öffnen oder den Text der Datei einfügen. Beim Scannen vom
+   Monitor das Handy so nah halten, dass der Code den Rahmen füllt. Auch farbige Codes mit runden Punkten und Logo,
+   wie sie manche Router anzeigen, werden gelesen.
 2. Als Zugangsweg „WireGuard (App-Tunnel)“ wählen.
 3. Die IP-Adresse eintragen, die der Drucker im Heimnetz hat, speichern und verbinden.
 
@@ -110,7 +112,7 @@ In der App die IP des Rechners eintragen und als Webcam-URL `http://<IP>:8080/?a
 | `app-main` | `android_main`, Lebenszyklus, JNI-Zugriffe, Engine zwischen Oberfläche und Netzwerk |
 | `core-types` | Gemeinsame Typen und Schnittstellen (`Connector`, `HybridStream`, Telemetrie, Befehle) |
 | `wg-tunnel` | WireGuard (`boringtun`) und TCP/IP (`smoltcp`) im App-Prozess |
-| `wg-config` | `.conf`-Parser, QR-Erkennung, Kamera, Dateiauswahl, Profilspeicher |
+| `wg-config` | `.conf`-Parser, QR-Erkennung (`rxing` und `rqrr`), Kamera, Dateiauswahl, Profilspeicher |
 | `moonraker-client` | WebSocket, HTTP, Upload und Kamerabild |
 | `printer-ui` | Oberfläche mit `egui` |
 | `vendor/egui-winit` | Original 0.31.1 mit einer Zusatzzeile, damit die Zurück-Taste ankommt |

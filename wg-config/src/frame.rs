@@ -55,10 +55,11 @@ pub(crate) fn pack_plane(
     Some(out)
 }
 
-/// Größe nahe 1280×720: genug Auflösung für dichte Codes, trotzdem schnell auszuwerten.
+/// Größe nahe 1920×1080: dichte Codes auf einem Monitor haben aus bequemem Abstand sonst nur zwei bis drei
+/// Bildpunkte je Modul. Mehr Auflösung bringt wenig und kostet je Bild spürbar Rechenzeit.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn choose_size(sizes: &[(i32, i32)]) -> Option<(i32, i32)> {
-    const TARGET: f64 = 1280.0 * 720.0;
+    const TARGET: f64 = 1920.0 * 1080.0;
     sizes.iter().copied().filter(|(w, h)| *w > 0 && *h > 0).min_by(|a, b| {
         let distance = |(w, h): &(i32, i32)| (f64::from(*w) * f64::from(*h) / TARGET).ln().abs();
         distance(a).total_cmp(&distance(b))
@@ -81,7 +82,8 @@ mod tests {
 
     #[test]
     fn size_choice() {
-        assert_eq!(choose_size(&[(4000, 3000), (1920, 1080), (1280, 720), (640, 480)]), Some((1280, 720)));
+        assert_eq!(choose_size(&[(4000, 3000), (1920, 1080), (1280, 720), (640, 480)]), Some((1920, 1080)));
+        assert_eq!(choose_size(&[(4000, 3000), (2560, 1440), (1280, 720), (640, 480)]), Some((2560, 1440)));
         assert_eq!(choose_size(&[(4000, 3000), (1280, 960), (640, 480)]), Some((1280, 960)));
         assert_eq!(choose_size(&[(640, 480), (320, 240)]), Some((640, 480)));
         assert_eq!(choose_size(&[(0, 5)]), None);

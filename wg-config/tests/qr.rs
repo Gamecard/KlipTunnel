@@ -1,65 +1,12 @@
 //! QR-Dekodierung mit echten, künstlich verschlechterten Codes.
 
+mod common;
+
 use std::io::Cursor;
 
-use image::{imageops, DynamicImage, GrayImage, ImageFormat, Luma, Rgba, RgbaImage};
-use qrcode::{Color, EcLevel, QrCode};
+use common::*;
+use image::{imageops, DynamicImage, GrayImage, ImageFormat, Luma, Rgb, Rgba, RgbaImage};
 use wg_config::{decode_qr_image, decode_qr_luma, parse_conf, QrError};
-
-/// Reale Länge: zwei Adressen, DNS, PSK, Name als Endpoint.
-const CONF: &str = "[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.8.0.2/32, fd42:42:42::2/128\nDNS = 10.8.0.1, fd42:42:42::1\nMTU = 1420\n\n[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nPresharedKey = /UwcSPg38hW/D9Y3tcS1FOV0K1wuURMbS0sesJEP5ak=\nEndpoint = mein-anschluss.dyndns.example.org:51820\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n";
-
-fn code(text: &str, module: u32, quiet: u32) -> GrayImage {
-    let qr = QrCode::with_error_correction_level(text, EcLevel::L).unwrap();
-    let n = qr.width() as u32;
-    let colors = qr.to_colors();
-    GrayImage::from_fn((n + 2 * quiet) * module, (n + 2 * quiet) * module, |x, y| {
-        let (mx, my) = (x / module, y / module);
-        let inside = (quiet..quiet + n).contains(&mx) && (quiet..quiet + n).contains(&my);
-        Luma([if inside && colors[((my - quiet) * n + mx - quiet) as usize] == Color::Dark { 0 } else { 255 }])
-    })
-}
-
-struct Rng(u32);
-impl Rng {
-    fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        self.0 as f32 / u32::MAX as f32
-    }
-}
-
-/// Legt `src` perspektivisch in ein Bild mit unruhigem Hintergrund und Helligkeitsverlauf.
-/// `h` bildet Zielkoordinaten (relativ zur Bildmitte) auf Quellkoordinaten (relativ zur Mitte) ab.
-fn scene(src: &GrayImage, w: u32, h: u32, map: [f32; 9], noise: f32, dark: f32) -> GrayImage {
-    let mut rng = Rng(0x1234_5678);
-    let (sw, sh) = (src.width() as f32, src.height() as f32);
-    GrayImage::from_fn(w, h, |x, y| {
-        let (dx, dy) = (x as f32 - w as f32 / 2.0, y as f32 - h as f32 / 2.0);
-        let d = map[6] * dx + map[7] * dy + map[8];
-        let u = (map[0] * dx + map[1] * dy + map[2]) / d + sw / 2.0;
-        let v = (map[3] * dx + map[4] * dy + map[5]) / d + sh / 2.0;
-        let value = if u >= 0.0 && v >= 0.0 && u < sw - 1.0 && v < sh - 1.0 {
-            let (fu, fv) = (u.fract(), v.fract());
-            let p = |x: u32, y: u32| f32::from(src.get_pixel(x, y).0[0]);
-            let (x0, y0) = (u as u32, v as u32);
-            let top = p(x0, y0) * (1.0 - fu) + p(x0 + 1, y0) * fu;
-            let bottom = p(x0, y0 + 1) * (1.0 - fu) + p(x0 + 1, y0 + 1) * fu;
-            30.0 + (top * (1.0 - fv) + bottom * fv) * 0.75
-        } else {
-            120.0 + 40.0 * ((x / 37 + y / 53) % 3) as f32 - 40.0
-        };
-        let light = dark + (1.0 - dark) * x as f32 / w as f32;
-        Luma([(value * light + (rng.next() - 0.5) * noise).clamp(0.0, 255.0) as u8])
-    })
-}
-
-/// Drehung um `degrees` mit Vergrößerung `zoom`, dazu Perspektive `px`/`py`.
-fn transform(degrees: f32, zoom: f32, px: f32, py: f32) -> [f32; 9] {
-    let (s, c) = degrees.to_radians().sin_cos();
-    [c / zoom, s / zoom, 0.0, -s / zoom, c / zoom, 0.0, px, py, 1.0]
-}
 
 fn encode(img: impl Into<DynamicImage>, format: ImageFormat) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
@@ -256,7 +203,49 @@ fn random_scenes() {
     }
     eprintln!("Kamerabild {live}/{TOTAL}, Standbild {still}/{TOTAL}");
     // Beim Live-Scan folgt sofort das nächste Bild, beim Standbild gibt es nur einen Versuch.
-    assert!(live * 100 >= TOTAL * 75 && still * 100 >= TOTAL * 95);
+    assert!(live * 100 >= TOTAL * 90 && still * 100 >= TOTAL * 95);
+}
+
+/// Gestaltete Codes, wie sie Router-Oberflächen anzeigen: farbig mit wenig Kontrast, runde Module, Logo.
+#[test]
+fn styled_codes() {
+    let blue = fancy_code(CONF_SHORT, 12, 4);
+    for (name, img) in [
+        ("groß", blue.clone()),
+        // Bildschirmfoto: rund 4 Bildpunkte je Modul
+        ("klein", imageops::resize(&blue, 324, 324, imageops::FilterType::Triangle)),
+        ("lang", fancy_code(CONF, 6, 4)),
+        // Gelb auf Weiß: in der Helligkeit fast unsichtbar
+        ("gelb", {
+            let mut yellow = blue.clone();
+            yellow.pixels_mut().filter(|p| p.0[2] == 255 && p.0[0] < 255).for_each(|p| *p = Rgb([255, 212, 0]));
+            yellow
+        }),
+    ] {
+        let want = if name == "lang" { CONF } else { CONF_SHORT };
+        assert_eq!(decode_qr_image(&encode(img, ImageFormat::Png)).as_deref(), Ok(want), "{name}");
+    }
+
+    // Vom Bildschirm abgefilmt: die Kamera liefert nur die Helligkeit.
+    const TOTAL: usize = 40;
+    let qr = imageops::grayscale(&blue);
+    let mut rng = Rng(4711);
+    let mut live = 0;
+    for k in 0..TOTAL {
+        let mut r = || {
+            rng.next();
+            rng.next();
+            rng.next()
+        };
+        // Code 285 bis 430 Bildpunkte breit
+        let zoom = (0.55 + r() * 0.27) * 520.0 / qr.width() as f32;
+        let map = transform(r() * 360.0, zoom, (r() - 0.5) * 0.0006, (r() - 0.5) * 0.0006);
+        let noise = r() * [5.0, 30.0, 60.0][k % 3];
+        let img = imageops::blur(&scene(&qr, 1280, 720, map, noise, 0.3 + 0.7 * r()), 0.3 + r() * 1.5);
+        live += usize::from(decode_qr_luma(1280, 720, 1280, img.as_raw()).as_deref() == Some(CONF_SHORT));
+    }
+    eprintln!("gestaltet, Kamerabild {live}/{TOTAL}");
+    assert!(live * 100 >= TOTAL * 50);
 }
 
 /// `QR_BILDER=<Ordner>`: fremde Bilder prüfen, deren Inhalt als `wg.conf` daneben liegt.

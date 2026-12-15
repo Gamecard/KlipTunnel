@@ -5,7 +5,7 @@ exclude = ["vendor"]
 default-members = ["app-main"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 publish = false
 license = "GPL-3.0-or-later"
@@ -28,6 +28,8 @@ x25519-dalek = { version = "2.0", features = ["static_secrets"] }
 # "async" liefert die Waker-Registrierung (register_recv_waker/register_send_waker).
 smoltcp = { version = "0.11", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "socket-tcp", "async"] }
 rqrr = "0.11"
+# Zweiter QR-Leser für gestaltete Codes (runde Punkte, Logo), die rqrr nicht erkennt
+rxing = { version = "0.8", default-features = false, features = ["encoding_rs"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 robius-file-picker = "0.3"
 base64 = "0.22"

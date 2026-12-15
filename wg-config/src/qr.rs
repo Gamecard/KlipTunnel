@@ -46,18 +46,18 @@ pub fn decode_qr_image(bytes: &[u8]) -> Result<String, QrError> {
     // Die Dekoder sollen bei kaputten Eingaben nicht in Panik geraten, kommen aber mit Daten von außen in Berührung.
     let img = catch_unwind(|| load(bytes)).unwrap_or(Err(QrError::Damaged))?;
 
-    if !img.color().has_alpha() {
-        return search(&img.into_luma8()).ok_or(QrError::NotFound);
-    }
-    let la = img.into_luma_alpha8();
-    let mut backgrounds = vec![255];
-    if la.pixels().any(|p| p.0[1] < 255) {
-        // Weißer Code auf durchsichtigem Grund
-        backgrounds.push(0);
-    }
-    backgrounds
-        .into_iter()
-        .find_map(|background: u32| {
+    // Farbige Codes (hellblau, gelb) heben sich in der Helligkeit kaum vom weißen Grund ab, im dunkelsten Farbkanal schon.
+    let darkest = img.color().has_color().then(|| darkest_channel(&img));
+    let gray = if !img.color().has_alpha() {
+        search(&img.into_luma8())
+    } else {
+        let la = img.into_luma_alpha8();
+        let mut backgrounds = vec![255];
+        if la.pixels().any(|p| p.0[1] < 255) {
+            // Weißer Code auf durchsichtigem Grund
+            backgrounds.push(0);
+        }
+        backgrounds.into_iter().find_map(|background: u32| {
             let flat = GrayImage::from_raw(
                 la.width(),
                 la.height(),
@@ -70,7 +70,19 @@ pub fn decode_qr_image(bytes: &[u8]) -> Result<String, QrError> {
             )?;
             search(&flat)
         })
-        .ok_or(QrError::NotFound)
+    };
+    gray.or_else(|| search(&darkest?)).ok_or(QrError::NotFound)
+}
+
+/// Kleinster der drei Farbwerte je Bildpunkt, durchsichtige Stellen weiß. Große Fotos werden dafür verkleinert,
+/// damit neben dem Helligkeitsbild keine zweite Kopie in voller Größe entsteht.
+fn darkest_channel(img: &DynamicImage) -> GrayImage {
+    const EDGE: u32 = 2400;
+    let rgba = if img.width().max(img.height()) > EDGE { img.thumbnail(EDGE, EDGE).into_rgba8() } else { img.to_rgba8() };
+    GrayImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0.map(u32::from);
+        image::Luma([((r.min(g).min(b) * a + 255 * (255 - a)) / 255) as u8])
+    })
 }
 
 fn load(bytes: &[u8]) -> Result<DynamicImage, QrError> {
@@ -122,7 +134,7 @@ fn search(img: &GrayImage) -> Option<String> {
         .flat_map(|factor| [(factor, 0), (factor, 0xff)])
         .find_map(|(factor, invert)| {
             let (w, h, data) = enlarge(&plane, &whole, (factor * 256) as u32);
-            detect(&Plane { width: w, height: h, stride: w, data: &data }, invert, FINE).text
+            read_binarized(&Plane { width: w, height: h, stride: w, data: &data }, invert, FINE)
         })
 }
 
@@ -132,7 +144,7 @@ fn shrink(img: &GrayImage, edge: u32) -> GrayImage {
     imageops::thumbnail(img, scale(img.width()), scale(img.height()))
 }
 
-/// Sucht in einem Helligkeitsbild (Y-Ebene der Kamera); ausgelegt auf laufende Kamerabilder um 1280×720.
+/// Sucht in einem Helligkeitsbild (Y-Ebene der Kamera); ausgelegt auf laufende Kamerabilder bis 1920×1080.
 /// `row_stride` ist der Abstand zweier Zeilen in Byte, die letzte Zeile darf kürzer sein.
 pub fn decode_qr_luma(width: usize, height: usize, row_stride: usize, y: &[u8]) -> Option<String> {
     if width == 0 || height == 0 || row_stride < width {
@@ -153,7 +165,7 @@ pub fn decode_qr_luma(width: usize, height: usize, row_stride: usize, y: &[u8]) 
         let side = width.min(height);
         let center = Region { x: (width - side) / 2, y: (height - side) / 2, w: side, h: side };
         let (w, h, data) = enlarge(&plane, &center, 512);
-        detect(&Plane { width: w, height: h, stride: w, data: &data }, 0, FINE).text
+        read_binarized(&Plane { width: w, height: h, stride: w, data: &data }, 0, FINE)
     })
 }
 
@@ -162,6 +174,16 @@ struct Plane<'a> {
     height: usize,
     stride: usize,
     data: &'a [u8],
+}
+
+impl Plane<'_> {
+    /// Bildpunkte ohne Zeilenabstand.
+    fn packed(&self) -> Vec<u8> {
+        if self.stride == self.width {
+            return self.data[..self.width * self.height].to_vec();
+        }
+        (0..self.height).flat_map(|y| &self.data[y * self.stride..][..self.width]).copied().collect()
+    }
 }
 
 impl<'a> From<&'a GrayImage> for Plane<'a> {
@@ -192,14 +214,36 @@ const CROPPED: [Threshold; 2] = [Threshold { divisor: 12, percent: 93 }, Thresho
 const CROP_EDGES: [usize; 2] = [1400, 1000];
 const MAX_REGIONS: usize = 3;
 
+/// Zwei Leser mit unterschiedlichen Stärken: rxing (ZXing) ist schnell und kommt mit schrägen, unscharfen und
+/// gestalteten Codes (runde Module, Logo) zurecht, rqrr liest manche stark verrauschten Bilder, an denen rxing
+/// scheitert. Beide bekommen dieselbe Schwarz-Weiß-Umwandlung, weil ihre eigene bei farbigen Codes mit wenig
+/// Kontrast (hellblau auf Weiß) versagt.
+///
 /// Normal und invertiert (heller Code auf dunklem Grund). rqrr rechnet mit ganzzahligen Eckpunkten,
 /// was bei dichten Codes und wenigen Pixeln je Modul zu ungenau ist. Ist die Lage eines Codes erkannt,
 /// der Inhalt aber nicht lesbar, wird deshalb nur dieser Ausschnitt vergrößert und erneut gelesen.
 fn attempt(plane: &Plane) -> Option<String> {
+    let mut other = None;
+    // Fremde Codes im Bild nur nehmen, wenn sich kein WireGuard-Code findet.
+    let mut keep = |text: Option<String>| match text {
+        Some(text) if is_wireguard(&text) => Some(text),
+        Some(text) => {
+            other.get_or_insert(text);
+            None
+        }
+        None => None,
+    };
+    if let Some(text) = keep(zxing(plane.width, plane.height, plane.packed())) {
+        return Some(text);
+    }
     for invert in [0, 0xff] {
-        let found = detect(plane, invert, COARSE);
-        if found.text.is_some() {
-            return found.text;
+        let bits = binarize(plane, invert, COARSE);
+        if let Some(text) = keep(bits.as_ref().and_then(|b| zxing(plane.width, plane.height, b.clone()))) {
+            return Some(text);
+        }
+        let found = bits.map(|b| detect(plane.width, plane.height, &b)).unwrap_or_default();
+        if let Some(text) = keep(found.text) {
+            return Some(text);
         }
         for region in found.unreadable.iter().take(MAX_REGIONS) {
             for edge in CROP_EDGES {
@@ -207,15 +251,47 @@ fn attempt(plane: &Plane) -> Option<String> {
                 let (w, h, data) = enlarge(plane, region, scale as u32);
                 let crop = Plane { width: w, height: h, stride: w, data: &data };
                 for threshold in CROPPED {
-                    let found = detect(&crop, invert, threshold);
-                    if found.text.is_some() {
-                        return found.text;
+                    if let Some(text) = keep(read_binarized(&crop, invert, threshold)) {
+                        return Some(text);
                     }
                 }
             }
         }
     }
-    None
+    other
+}
+
+fn is_wireguard(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("[interface]")
+}
+
+/// Ein Durchgang mit beiden Lesern auf derselben Schwarz-Weiß-Umwandlung.
+fn read_binarized(plane: &Plane, invert: u8, threshold: Threshold) -> Option<String> {
+    let bits = binarize(plane, invert, threshold)?;
+    let (w, h) = (plane.width, plane.height);
+    match zxing(w, h, bits.clone()) {
+        Some(text) if is_wireguard(&text) => Some(text),
+        other => detect(w, h, &bits).text.or(other),
+    }
+}
+
+/// rxing auf einem dicht gepackten Helligkeitsbild.
+fn zxing(width: usize, height: usize, luma: Vec<u8>) -> Option<String> {
+    use rxing::{common::HybridBinarizer, BinaryBitmap, DecodeHintValue, DecodeHints, Luma8LuminanceSource, Reader};
+
+    let (w, h) = (u32::try_from(width).ok()?, u32::try_from(height).ok()?);
+    if width < 21 || height < 21 || luma.len() != width * height {
+        return None;
+    }
+    // Wie rqrr kommt auch dieser Leser mit Daten von außen in Berührung und darf die App nicht mitreißen.
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut bitmap = BinaryBitmap::new(HybridBinarizer::new(Luma8LuminanceSource::new(luma, w, h)));
+        let hints = DecodeHints::default().with(DecodeHintValue::TryHarder(true));
+        let result = rxing::qrcode::cpp_port::QrReader.decode_with_hints(&mut bitmap, &hints).ok()?;
+        Some(result.getText().to_owned())
+    }))
+    .ok()
+    .flatten()
 }
 
 /// Bilinear vergrößerter Ausschnitt; `scale` in 1/256, mindestens 256.
@@ -253,11 +329,12 @@ struct Detection {
     unreadable: Vec<Region>,
 }
 
-/// Ein Suchlauf. `invert` wird per XOR auf jeden Bildpunkt angewendet (0 oder 0xff).
-fn detect(plane: &Plane, invert: u8, threshold: Threshold) -> Detection {
+/// Schwarz-Weiß-Umwandlung mit örtlicher Schwelle: 0 für dunkle, 255 für helle Bildpunkte, dicht gepackt.
+/// `invert` wird per XOR auf jeden Bildpunkt angewendet (0 oder 0xff).
+fn binarize(plane: &Plane, invert: u8, threshold: Threshold) -> Option<Vec<u8>> {
     let (w, h) = (plane.width, plane.height);
     if w < 21 || h < 21 {
-        return Detection::default();
+        return None;
     }
 
     // Summentabelle mit einer Nullzeile und -spalte. Überlauf ist unschädlich: gebraucht werden nur
@@ -273,21 +350,30 @@ fn detect(plane: &Plane, invert: u8, threshold: Threshold) -> Detection {
         }
     }
     let radius = (w.max(h) / threshold.divisor).max(8);
-    let is_black = |x: usize, y: usize| {
-        let (x0, x1) = (x.saturating_sub(radius), (x + radius + 1).min(w));
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
         let (y0, y1) = (y.saturating_sub(radius) * (w + 1), (y + radius + 1).min(h) * (w + 1));
-        let sum = sums[y1 + x1].wrapping_sub(sums[y1 + x0]).wrapping_sub(sums[y0 + x1]).wrapping_add(sums[y0 + x0]);
-        let count = ((x1 - x0) * ((y1 - y0) / (w + 1))) as u64;
-        u64::from(plane.data[y * plane.stride + x] ^ invert) * count * 100 < u64::from(sum) * threshold.percent
-    };
+        let rows = ((y1 - y0) / (w + 1)) as u64;
+        let row = &plane.data[y * plane.stride..][..w];
+        out.extend(row.iter().enumerate().map(|(x, v)| {
+            let (x0, x1) = (x.saturating_sub(radius), (x + radius + 1).min(w));
+            let sum = sums[y1 + x1].wrapping_sub(sums[y1 + x0]).wrapping_sub(sums[y0 + x1]).wrapping_add(sums[y0 + x0]);
+            let count = (x1 - x0) as u64 * rows;
+            if u64::from(v ^ invert) * count * 100 < u64::from(sum) * threshold.percent { 0 } else { 255 }
+        }));
+    }
+    Some(out)
+}
 
+/// Ein Suchlauf von rqrr auf einem Bild aus [`binarize`].
+fn detect(w: usize, h: usize, bits: &[u8]) -> Detection {
     // Weißer Rand, weil randlos zugeschnittene Codes sonst nicht gefunden werden.
     let pad = (w.min(h) / 20).clamp(8, 32);
     // rqrr prüft Geometrie mit assert!; bei entarteten Mustern darf das nicht bis zur App durchschlagen.
     catch_unwind(AssertUnwindSafe(|| {
         let mut prepared = rqrr::PreparedImage::prepare_from_bitmap(w + 2 * pad, h + 2 * pad, |px, py| {
             match (px.checked_sub(pad), py.checked_sub(pad)) {
-                (Some(x), Some(y)) if x < w && y < h => is_black(x, y),
+                (Some(x), Some(y)) if x < w && y < h => bits[y * w + x] == 0,
                 _ => false,
             }
         });
@@ -295,7 +381,7 @@ fn detect(plane: &Plane, invert: u8, threshold: Threshold) -> Detection {
         for grid in prepared.detect_grids() {
             match grid.decode() {
                 Ok((_, text)) => {
-                    if text.to_ascii_lowercase().contains("[interface]") {
+                    if is_wireguard(&text) {
                         result.text = Some(text);
                         return result;
                     }

@@ -453,7 +453,7 @@ impl PrinterApp {
         let text = match &state {
             ScanState::Idle => "Kamera wird gestartet …",
             ScanState::WaitingForPermission => "Bitte den Kamerazugriff erlauben.",
-            ScanState::Scanning => "Den QR-Code der WireGuard-Konfiguration mittig ins Bild halten.",
+            ScanState::Scanning => "Den QR-Code so nah heranholen, dass er den Rahmen füllt.",
             ScanState::Failed(_) => "Der Scan hat nicht geklappt.",
         };
         ui.label(RichText::new(text).color(theme::WEAK));
