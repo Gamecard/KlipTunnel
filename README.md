@@ -16,10 +16,11 @@ im Projekt.
 - **Webcam:** MJPEG-Bild, spiegelbar, mehrere Kameras
 - **Konsole und Makros:** G-Code senden, Ausgaben lesen, Makros mit ihren Parametern starten
 - **Dateien:** G-Code vom Handy hochladen, auf Wunsch gleich drucken, vorhandene Dateien starten
-- **Verbindung:** sucht Drucker im WLAN, importiert WireGuard-Profile per QR-Code, Bild, `.conf`-Datei oder Text und
-  verbindet sich nach Netzwechsel oder Standby selbst neu, auch beim Wechsel zwischen WLAN und Mobilfunk
+- **Verbindung:** sucht Drucker im WLAN und durch den WireGuard-Tunnel, prüft WireGuard-Profile unabhängig per
+  Handshake, importiert Profile per QR-Code, Bild, `.conf`-Datei oder Text und verbindet sich nach Netzwechsel oder
+  Standby selbst neu, auch beim Wechsel zwischen WLAN und Mobilfunk
 
-Die App braucht Android 16 und ein Gerät mit 64-Bit-ARM-Prozessor.
+Die App läuft ab Android 16 auf Geräten mit 64-Bit-ARM-Prozessor.
 
 ## Einrichten
 
@@ -37,8 +38,9 @@ einen neuen Zugang für das Handy anlegen. Der Server gibt ihn als QR-Code oder 
    Text einfügen. Beim Scannen vom
    Monitor das Handy so nah halten, dass der Code den Rahmen füllt. Auch farbige Codes mit runden Punkten und Logo,
    wie sie manche Router anzeigen, werden gelesen.
-2. Als Zugangsweg „WireGuard (App-Tunnel)“ wählen.
-3. Die IP-Adresse eintragen, die der Drucker im Heimnetz hat, speichern und verbinden.
+2. Direkt unter dem Profil lässt sich der Tunnel mit „WireGuard-Verbindung prüfen“ unabhängig vom Drucker testen.
+3. Oben auf „Verbinden“ tippen – die App sucht den Drucker automatisch durch den Tunnel (oder unten die IP-Adresse des
+   Druckers im Heimnetz eintragen, speichern und verbinden).
 
 In der Konfiguration muss `AllowedIPs` diese Adresse enthalten, zum Beispiel `192.168.1.0/24`. Den Zugang nur auf einem
 Gerät benutzen: Zwei Geräte mit demselben Schlüssel werfen sich gegenseitig aus der Verbindung.

@@ -7,7 +7,10 @@ use std::{
     time::Duration,
 };
 
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD},
+    Engine,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// MTU des Tunnels: vermeidet Fragmentierung im Mobilfunknetz.
@@ -44,8 +47,46 @@ impl fmt::Debug for WgKey {
 impl FromStr for WgKey {
     type Err = InvalidKey;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let bytes = STANDARD.decode(s.trim()).map_err(|_| InvalidKey)?;
-        Ok(Self(bytes.try_into().map_err(|_| InvalidKey)?))
+        // Anführungszeichen, Leerzeichen und unsichtbare Steuer-/Formatzeichen (z. B. aus QR/Zwischenablage) entfernen.
+        let cleaned: String = s
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'')
+            .chars()
+            .filter(|c| !c.is_whitespace() && !c.is_control() && !matches!(c, '\u{feff}' | '\u{200b}' | '\u{200c}' | '\u{200d}'))
+            .collect();
+        if cleaned.is_empty() {
+            return Err(InvalidKey);
+        }
+        // Standard- und URL-safe-Base64 (jeweils mit oder ohne `=`-Padding)
+        for bytes in [
+            STANDARD.decode(&cleaned),
+            STANDARD_NO_PAD.decode(&cleaned),
+            URL_SAFE.decode(&cleaned),
+            URL_SAFE_NO_PAD.decode(&cleaned),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Ok(arr) = bytes.try_into() {
+                return Ok(Self(arr));
+            }
+        }
+        // 64 Zeichen Hex (32 Byte)
+        if cleaned.len() == 64 && cleaned.is_ascii() {
+            let mut arr = [0u8; 32];
+            let mut ok = true;
+            for (i, chunk) in cleaned.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+                let Some(v) = std::str::from_utf8(chunk).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) else {
+                    ok = false;
+                    break;
+                };
+                arr[i] = v;
+            }
+            if ok {
+                return Ok(Self(arr));
+            }
+        }
+        Err(InvalidKey)
     }
 }
 
@@ -206,8 +247,18 @@ mod tests {
     #[test]
     fn key_roundtrip_and_redaction() {
         let k = WgKey([7; 32]);
-        assert_eq!(k.to_base64().parse::<WgKey>().unwrap(), k);
+        let b64 = k.to_base64();
+        assert_eq!(b64.parse::<WgKey>().unwrap(), k);
+        // Ohne `=`-Padding, mit Anführungszeichen, Leerzeichen, URL-safe und Hex
+        assert_eq!(b64.trim_end_matches('=').parse::<WgKey>().unwrap(), k);
+        assert_eq!(format!(" \"{b64}\" ").parse::<WgKey>().unwrap(), k);
+        let url_safe = b64.replace('+', "-").replace('/', "_");
+        assert_eq!(url_safe.parse::<WgKey>().unwrap(), k);
+        assert_eq!(url_safe.trim_end_matches('=').parse::<WgKey>().unwrap(), k);
+        let hex = "07".repeat(32);
+        assert_eq!(hex.parse::<WgKey>().unwrap(), k);
         assert!("abcd".parse::<WgKey>().is_err());
+        assert!("".parse::<WgKey>().is_err());
         assert_eq!(format!("{k:?}"), "WgKey(…)");
     }
 }

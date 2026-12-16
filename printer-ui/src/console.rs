@@ -170,9 +170,9 @@ impl PrinterApp {
         self.console.wrap(&lines, cols);
 
         let (outer, _) = ui.allocate_exact_size(egui::vec2(width, list_h), egui::Sense::hover());
-        ui.painter().rect_filled(outer, 8.0, theme::FIELD);
-        ui.painter().rect_stroke(outer, 8.0, egui::Stroke::new(1.0_f32, theme::LINE), egui::StrokeKind::Inside);
-        let inner = outer.shrink2(egui::vec2(10.0, 6.0));
+        ui.painter().rect_filled(outer, 12.0, theme::FIELD);
+        ui.painter().rect_stroke(outer, 12.0, egui::Stroke::new(1.0_f32, theme::LINE_STRONG), egui::StrokeKind::Inside);
+        let inner = outer.shrink2(egui::vec2(12.0, 8.0));
         theme::place(ui, inner, |ui| {
             if self.console.rows.is_empty() {
                 theme::empty(ui, "Noch keine Ausgabe");

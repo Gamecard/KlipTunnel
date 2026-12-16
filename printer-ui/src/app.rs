@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use core_types::{
-    AppCommand, AppSnapshot, KlippyState, LinkState, Notice, NoticeLevel, PrintState, PrinterCommand, ScanState, Settings, UiBridge,
+    AppCommand, AppSnapshot, ConnectionMode, KlippyState, LinkState, Notice, NoticeLevel, PrintState, PrinterCommand, ScanState,
+    Settings, TunnelState, UiBridge,
 };
 use egui::{
     pos2, vec2, Align, Align2, CentralPanel, Color32, Context, Event, Frame, Id, Key, Order, Panel, Rect,
@@ -57,6 +58,8 @@ pub struct PrinterApp {
     pub(crate) conn: connection::State,
     /// Wann eine Meldung zuerst gezeigt wurde; `None` = schon geschlossen
     notices: HashMap<u64, Option<f64>>,
+    /// Zuletzt kopierte Fehlermeldung (ID)
+    copied_notice: Option<u64>,
     webcam_active: bool,
 }
 
@@ -84,6 +87,7 @@ impl PrinterApp {
             console: Default::default(),
             files: Default::default(),
             notices: HashMap::new(),
+            copied_notice: None,
             webcam_active: false,
         }
     }
@@ -151,10 +155,11 @@ impl PrinterApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::BAR))
             .show(root, |ui| {
-                let r = ui.max_rect();
+                let full = ui.max_rect();
+                ui.painter().hline(full.x_range(), full.bottom() - 0.5, Stroke::new(1.0_f32, theme::LINE));
                 let r = Rect::from_min_max(
-                    pos2(r.left() + insets.left + 12.0, r.top() + insets.top),
-                    pos2(r.right() - insets.right - 8.0, r.bottom()),
+                    pos2(full.left() + insets.left + 12.0, full.top() + insets.top),
+                    pos2(full.right() - insets.right - 10.0, full.bottom()),
                 );
                 self.header(ui, r);
             })
@@ -291,26 +296,69 @@ impl PrinterApp {
         const STOP_W: f32 = 112.0;
         let (status, color) = self.status_line();
         let name = match self.snap.telemetry.hostname.as_str() {
+            "" if self.snap.settings.host.trim().is_empty() => "KlipTunnel".to_owned(),
             "" => fmt::host_label(&self.snap.settings.host, self.snap.settings.port),
             h => h.to_owned(),
         };
-        let text_w = r.width() - STOP_W - 30.0;
-        ui.painter().circle_filled(pos2(r.left() + 6.0, r.center().y), 6.0, color);
-        let title = theme::layout(ui, &name, 17.0, theme::TEXT, text_w, 1, Align::Min);
-        let sub = theme::layout(ui, &status, 13.5, color, text_w, 1, Align::Min);
-        ui.painter().galley(pos2(r.left() + 20.0, r.center().y - 21.0), title, theme::TEXT);
-        ui.painter().galley(pos2(r.left() + 20.0, r.center().y + 1.0), sub, color);
-        let status_rect = Rect::from_min_size(r.min, vec2(text_w + 20.0, r.height()));
+        let show_wg_mode =
+            self.snap.settings.mode == ConnectionMode::WireGuard || self.conn.mode() == ConnectionMode::WireGuard;
+        let wg_badge = match &self.snap.tunnel.state {
+            TunnelState::Up => Some(("WG aktiv", theme::OK, theme::OK_BG)),
+            TunnelState::Handshaking => Some(("WG …", theme::WARN, theme::WARN_BG)),
+            TunnelState::Failed(_) => Some(("WG Fehler", theme::DANGER_TEXT, theme::DANGER_BG)),
+            TunnelState::Down if self.snap.settings.mode == ConnectionMode::WireGuard && self.connected() => {
+                Some(("Heim-WLAN", theme::OK, theme::OK_BG))
+            }
+            TunnelState::Down if show_wg_mode => Some(("WG aus", theme::WEAK, theme::SURFACE)),
+            TunnelState::Down => None,
+        };
+        let badge_w = wg_badge
+            .map(|(text, fg, _)| theme::layout_semibold(ui, text, 11.5, fg, f32::INFINITY, 1, Align::Min).size().x + 22.0)
+            .unwrap_or(0.0);
+        let badge_gap = if wg_badge.is_some() { 8.0 } else { 0.0 };
+        let text_w = (r.width() - STOP_W - badge_w - badge_gap - 34.0).max(40.0);
+        theme::dot_at(ui.painter(), pos2(r.left() + 8.0, r.center().y), color);
+        let title = theme::layout_semibold(ui, &name, 16.5, theme::TEXT, text_w, 1, Align::Min);
+        let sub = theme::layout_semibold(ui, &status, 12.5, color, text_w, 1, Align::Min);
+        ui.painter().galley(pos2(r.left() + 24.0, r.center().y - 19.0), title, theme::TEXT);
+        ui.painter().galley(pos2(r.left() + 24.0, r.center().y + 2.0), sub, color);
+        let status_rect = Rect::from_min_size(r.min, vec2(text_w + 24.0, r.height()));
         ui.interact(status_rect, ui.scope_id().with("status"), Sense::hover())
             .widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Status: {status}")));
 
-        let rect = Rect::from_min_max(pos2(r.right() - STOP_W, r.top() + 4.0), pos2(r.right(), r.bottom() - 4.0));
+        if let Some((label, fg, bg)) = wg_badge {
+            let b_rect = Rect::from_min_size(
+                pos2(r.right() - STOP_W - badge_gap - badge_w, r.center().y - 12.0),
+                vec2(badge_w, 24.0),
+            );
+            let p = ui.painter();
+            p.rect_filled(b_rect, 12.0, bg);
+            p.rect_stroke(b_rect, 12.0, Stroke::new(1.0_f32, theme::blend(bg, fg, 0.42)), StrokeKind::Inside);
+            p.circle_filled(pos2(b_rect.left() + 9.0, b_rect.center().y), 3.0, fg);
+            let g = theme::layout_semibold(ui, label, 11.5, fg, badge_w, 1, Align::Min);
+            p.galley(pos2(b_rect.left() + 16.0, b_rect.center().y - g.size().y / 2.0), g, fg);
+            ui.interact(b_rect, ui.scope_id().with("wg-status"), Sense::hover())
+                .widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("WireGuard: {label}")));
+        }
+
+        let rect = Rect::from_min_max(pos2(r.right() - STOP_W, r.top() + 5.0), pos2(r.right(), r.bottom() - 5.0));
         let resp = ui.interact(rect, ui.scope_id().with("not-aus"), Sense::click());
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "NOT-AUS"));
-        let fill = if resp.is_pointer_button_down_on() { Color32::from_rgb(240, 70, 76) } else { theme::DANGER };
-        ui.painter().rect_filled(rect, 8.0, fill);
-        ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.5_f32, Color32::from_rgb(255, 150, 150)), StrokeKind::Inside);
-        theme::text_at(ui, rect.center(), Align2::CENTER_CENTER, "NOT-AUS", 18.0, Color32::WHITE);
+        let fill = if resp.is_pointer_button_down_on() {
+            Color32::from_rgb(238, 62, 70)
+        } else if resp.hovered() {
+            Color32::from_rgb(224, 48, 56)
+        } else {
+            theme::DANGER
+        };
+        ui.painter().rect_filled(rect, 10.0, fill);
+        ui.painter().rect_stroke(
+            rect,
+            10.0,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 175, 175, 105)),
+            StrokeKind::Inside,
+        );
+        theme::text_bold_at(ui, rect.center(), Align2::CENTER_CENTER, "NOT-AUS", 16.5, Color32::WHITE);
         if resp.clicked() {
             self.kb.close(ui.ctx());
             self.emergency = true;
@@ -318,17 +366,39 @@ impl PrinterApp {
         }
     }
 
-    fn nav_item(&mut self, ui: &mut Ui, rect: Rect, (tab, label, icon): (Tab, &str, Icon)) {
+    fn nav_item(&mut self, ui: &mut Ui, rect: Rect, side: bool, (tab, label, icon): (Tab, &str, Icon)) {
         let resp = ui.interact(rect, Id::unique(("nav", label)), Sense::click());
         let selected = self.tab == tab;
         resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, format!("Reiter {label}")));
         let color = if selected { theme::ACCENT_TEXT } else { theme::WEAK };
-        if selected || resp.is_pointer_button_down_on() {
-            let fill = Color32::from_rgb(34, 48, 66);
-            ui.painter().rect_filled(rect.shrink2(vec2(3.0, 4.0)), 8.0, fill);
+        let p = ui.painter();
+        let icon_center = rect.center() - vec2(0.0, 9.0);
+        if selected {
+            let pill = Rect::from_center_size(icon_center, vec2(52.0, 28.0));
+            p.rect_filled(pill, 14.0, theme::ACCENT_BG);
+            p.rect_stroke(
+                pill,
+                14.0,
+                Stroke::new(1.0_f32, theme::blend(theme::ACCENT_BG, theme::ACCENT_TEXT, 0.28)),
+                StrokeKind::Inside,
+            );
+            if side {
+                let bar = Rect::from_min_size(pos2(rect.left(), rect.center().y - 16.0), vec2(3.0, 32.0));
+                p.rect_filled(bar, 1.5, theme::ACCENT_TEXT);
+            } else {
+                let bar = Rect::from_min_size(pos2(rect.center().x - 16.0, rect.top()), vec2(32.0, 2.5));
+                p.rect_filled(bar, 1.5, theme::ACCENT_TEXT);
+            }
+        } else if resp.is_pointer_button_down_on() || resp.hovered() {
+            let pill = Rect::from_center_size(icon_center, vec2(52.0, 28.0));
+            p.rect_filled(pill, 14.0, theme::SURFACE);
         }
-        icons::paint(ui.painter(), icon, Rect::from_center_size(rect.center() - vec2(0.0, 9.0), vec2(23.0, 23.0)), color);
-        theme::text_at(ui, rect.center() + vec2(0.0, 14.0), Align2::CENTER_CENTER, label, 12.5, color);
+        icons::paint(p, icon, Rect::from_center_size(icon_center, vec2(21.0, 21.0)), color);
+        if selected {
+            theme::text_semibold_at(ui, rect.center() + vec2(0.0, 15.0), Align2::CENTER_CENTER, label, 11.5, color);
+        } else {
+            theme::text_at(ui, rect.center() + vec2(0.0, 15.0), Align2::CENTER_CENTER, label, 11.5, color);
+        }
         if resp.clicked() {
             self.go(tab);
         }
@@ -347,7 +417,7 @@ impl PrinterApp {
                 let w = (r.width() - insets.left - insets.right) / Tab::ALL.len() as f32;
                 for (i, item) in Tab::ALL.into_iter().enumerate() {
                     let rect = Rect::from_min_size(pos2(left + i as f32 * w, r.top()), vec2(w, NAV_BOTTOM));
-                    self.nav_item(ui, rect, item);
+                    self.nav_item(ui, rect, false, item);
                 }
             });
     }
@@ -366,7 +436,7 @@ impl PrinterApp {
                 let mut items = |ui: &mut Ui, top: f32| {
                     for (i, item) in Tab::ALL.into_iter().enumerate() {
                         let min = pos2(r.left() + insets.left, top + i as f32 * h);
-                        self.nav_item(ui, Rect::from_min_size(min, vec2(NAV_SIDE, h)), item);
+                        self.nav_item(ui, Rect::from_min_size(min, vec2(NAV_SIDE, h)), true, item);
                     }
                 };
                 let total = h * Tab::ALL.len() as f32;
@@ -389,7 +459,7 @@ impl PrinterApp {
         // Neben den Dialog tippen schließt hier bewusst nicht: ein hastiger Doppeltipp soll ihn nicht wieder wegwischen.
         theme::dialog(ctx, "notaus", area, Order::Tooltip, 460.0, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new("Drucker sofort stoppen?").size(22.0));
+                ui.label(theme::bold("Drucker sofort stoppen?", 21.0));
             });
             ui.label(
                 egui::RichText::new("Heizungen und Motoren werden abgeschaltet, ein laufender Druck ist verloren.").color(theme::WEAK),
@@ -401,13 +471,13 @@ impl PrinterApp {
                     theme::WARN,
                 );
             }
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             let w = ui.available_width();
-            if ui.add(Btn::new("JETZT STOPPEN").danger().width(w).height(84.0).size(24.0)).clicked() {
+            if ui.add(Btn::new("JETZT STOPPEN").danger().width(w).height(82.0).size(22.0)).clicked() {
                 self.bridge.printer(PrinterCommand::EmergencyStop);
                 close = true;
             }
-            if ui.add(Btn::new("Zurück, nicht stoppen").width(w).height(56.0)).clicked() {
+            if ui.add(Btn::new("Zurück, nicht stoppen").width(w).height(54.0)).clicked() {
                 close = true;
             }
         });
@@ -447,8 +517,15 @@ impl PrinterApp {
                 .show(ctx, |ui| {
                     ui.set_width(width);
                     for n in open.iter().rev().take(3) {
-                        if notice(ui, n, width, area.height()) {
-                            dismiss.push(n.id);
+                        let copied = self.copied_notice == Some(n.id);
+                        match notice(ui, n, width, area.height(), copied) {
+                            NoticeAction::None => {}
+                            NoticeAction::Dismiss => dismiss.push(n.id),
+                            NoticeAction::Copy => {
+                                self.bridge.host.set_clipboard_text(&n.text);
+                                self.copied_notice = Some(n.id);
+                                ui.ctx().request_repaint();
+                            }
                         }
                     }
                     if hidden > 0 {
@@ -472,24 +549,60 @@ impl PrinterApp {
     }
 }
 
-/// Eine Meldung; `true`, wenn sie angetippt wurde.
-fn notice(ui: &mut Ui, n: &Notice, width: f32, max_height: f32) -> bool {
-    let (fill, line) = match n.level {
-        NoticeLevel::Info => (Color32::from_rgb(28, 48, 72), theme::ACCENT_TEXT),
-        NoticeLevel::Success => (Color32::from_rgb(22, 58, 42), theme::OK),
-        NoticeLevel::Error => (Color32::from_rgb(86, 24, 28), theme::DANGER_TEXT),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoticeAction {
+    None,
+    Dismiss,
+    Copy,
+}
+
+/// Eine Meldung; Fehler lassen sich zusätzlich per Knopf in die Zwischenablage kopieren.
+fn notice(ui: &mut Ui, n: &Notice, width: f32, max_height: f32, copied: bool) -> NoticeAction {
+    let (fill, accent) = match n.level {
+        NoticeLevel::Info => (theme::ACCENT_BG, theme::ACCENT_TEXT),
+        NoticeLevel::Success => (theme::OK_BG, theme::OK),
+        NoticeLevel::Error => (theme::DANGER_BG, theme::DANGER_TEXT),
     };
+    let copyable = n.level == NoticeLevel::Error;
+    let copy_h = 44.0;
     let rows = ((max_height * 0.4 / 20.0) as usize).clamp(2, 14);
-    let galley = theme::layout(ui, &n.text, 15.0, theme::TEXT, width - 58.0, rows, Align::Min);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, (galley.size().y + 20.0).max(theme::TOUCH)), Sense::click());
+    let galley = theme::layout_semibold(ui, &n.text, 14.5, theme::TEXT, width - 62.0, rows, Align::Min);
+    let text_h = (galley.size().y + 22.0).max(theme::TOUCH);
+    let total_h = text_h + if copyable { copy_h + 8.0 } else { 0.0 };
+
+    let (outer, _) = ui.allocate_exact_size(vec2(width, total_h), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(outer, 11.0, fill);
+    p.rect_stroke(outer, 11.0, Stroke::new(1.0_f32, theme::blend(fill, accent, 0.55)), StrokeKind::Inside);
+    let bar = Rect::from_min_size(outer.min + vec2(6.0, 9.0), vec2(3.5, outer.height() - 18.0));
+    p.rect_filled(bar, 2.0, accent);
+
+    let head = Rect::from_min_size(outer.min, vec2(width, text_h));
+    let resp = ui.interact(head, ui.scope_id().with(("meldung", n.id)), Sense::click());
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Meldung: {}", n.text)));
-    ui.painter().rect_filled(rect, 8.0, fill);
-    ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, line), StrokeKind::Inside);
-    let y = rect.center().y - galley.size().y / 2.0;
-    ui.painter().galley(pos2(rect.left() + 14.0, y), galley, theme::TEXT);
-    let x = Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(18.0, 18.0));
-    icons::paint(ui.painter(), Icon::Close, x, theme::TEXT);
-    resp.clicked()
+    let y = head.center().y - galley.size().y / 2.0;
+    ui.painter().galley(pos2(head.left() + 18.0, y), galley, theme::TEXT);
+    let x = Rect::from_center_size(pos2(head.right() - 22.0, head.center().y), vec2(16.0, 16.0));
+    icons::paint(ui.painter(), Icon::Close, x, theme::WEAK);
+
+    if copyable {
+        let btn_rect = Rect::from_min_max(
+            pos2(outer.left() + 18.0, outer.bottom() - copy_h - 8.0),
+            pos2(outer.right() - 12.0, outer.bottom() - 8.0),
+        );
+        let label = if copied { "Kopiert" } else { "Fehler kopieren" };
+        let clicked = theme::place(ui, btn_rect, |ui| {
+            let mut b = Btn::new(label).width(btn_rect.width()).height(copy_h).size(14.0);
+            if copied {
+                b = b.icon(Icon::Check).tint(theme::OK);
+            }
+            ui.add(b).clicked()
+        });
+        if clicked {
+            return NoticeAction::Copy;
+        }
+    }
+    if resp.clicked() { NoticeAction::Dismiss } else { NoticeAction::None }
 }
 
 impl eframe::App for PrinterApp {

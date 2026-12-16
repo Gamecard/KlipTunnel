@@ -20,7 +20,7 @@ mod url;
 
 use core_types::{BoxFuture, Connector, HybridStream, MoonrakerConfig};
 
-pub use discover::discover;
+pub use discover::{discover, discover_with};
 pub use error::MoonrakerError;
 pub use mjpeg::run_mjpeg;
 pub use session::{emergency_stop, run_session};

@@ -311,7 +311,7 @@ async fn foreign_qr_keeps_scanning_and_denied_permission_fails() {
 #[tokio::test(flavor = "multi_thread")]
 async fn wireguard_without_profile_and_bad_image() {
     let mut app = App::start_in(tempfile::tempdir().unwrap());
-    app.send(AppCommand::SaveSettings(Settings { mode: ConnectionMode::WireGuard, ..Default::default() }));
+    app.send(AppCommand::SaveSettings(Settings { mode: ConnectionMode::WireGuard, host: "10.0.0.5".into(), ..Default::default() }));
     app.send(AppCommand::Connect);
     app.notice("zuerst ein Profil").await;
     app.send(AppCommand::PickWgImage);
@@ -346,4 +346,24 @@ async fn finds_printers_in_the_lan() {
 
     app.send(AppCommand::ClearDiscovery);
     app.until("verworfen", |s| s.discovery == Discovery::Idle).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn autoconnect_wireguard_falls_back_to_home_lan_and_switches_mode_on_import() {
+    let mock = Mock::local(Options::default()).await;
+    let mut app = App::start_in(tempfile::tempdir().unwrap());
+    *app.fake.lan_hosts.lock().unwrap() = (1..=10).map(|n| std::net::Ipv4Addr::new(127, 0, 0, n)).collect();
+    app.send(AppCommand::SaveSettings(Settings { port: mock.addr.port(), ..Default::default() }));
+
+    // Import eines WG-Profils ohne konfigurierten Drucker schaltet automatisch auf WireGuard-Modus
+    app.send(AppCommand::ImportWgText { name: "UniFi".into(), text: CONF.into() });
+    let snap = app.until("WG aktiv gewählt", |s| !s.profiles.is_empty()).await;
+    assert_eq!(snap.settings.mode, ConnectionMode::WireGuard);
+
+    // WG-Endpoint 127.0.0.1:9 antwortet nicht (wie Router ohne Hairpin-NAT im eigenen WLAN):
+    // AutoConnect muss nahtlos den Drucker im lokalen WLAN finden, speichern und verbinden.
+    app.send(AppCommand::AutoConnect(ConnectionMode::WireGuard));
+    let snap = app.until("über Heim-WLAN verbunden", |s| s.link == LinkState::Connected).await;
+    assert_eq!(snap.settings.host, "127.0.0.1");
+    assert_eq!(snap.settings.mode, ConnectionMode::WireGuard);
 }

@@ -65,11 +65,12 @@ impl Slider {
         ui.add_enabled_ui(enabled, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let shown = self.drag.filter(|d| d.axis == Axis::Horizontal).map_or(base, |d| d.value);
-            let (title, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-            let name = theme::layout(ui, spec.label, 15.0, theme::TEXT, title.width() - 70.0, 1, Align::Min);
+            let (title, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+            let name = theme::layout_semibold(ui, spec.label, 14.5, theme::TEXT, title.width() - 72.0, 1, Align::Min);
             ui.painter().galley(title.min, name, theme::TEXT);
             let text = format!("{} %", crate::fmt::num(shown, 0));
-            theme::text_at(ui, title.right_top(), egui::Align2::RIGHT_TOP, &text, 16.0, theme::TEXT);
+            let val_col = if self.drag.is_some_and(|d| d.axis == Axis::Horizontal) { theme::ACCENT_TEXT } else { theme::TEXT };
+            theme::text_bold_at(ui, title.right_top(), egui::Align2::RIGHT_TOP, &text, 15.5, val_col);
 
             ui.horizontal(|ui| {
                 let step = |dir: f64| {
@@ -129,13 +130,20 @@ impl Slider {
                 let x = track.left() + f * track.width();
                 let p = ui.painter();
                 p.rect_filled(track, 4.0, theme::FIELD);
+                p.rect_stroke(track, 4.0, egui::Stroke::new(1.0_f32, theme::LINE), egui::StrokeKind::Inside);
                 p.rect_filled(Rect::from_min_max(track.min, pos2(x, track.bottom())), 4.0, theme::ACCENT);
                 if min < 100.0 && max > 100.0 {
                     // Marke bei 100 %
                     let m = track.left() + ((100.0 - min) / (max - min)) as f32 * track.width();
-                    p.vline(m, track.bottom() + 3.0..=track.bottom() + 8.0, egui::Stroke::new(1.5_f32, theme::WEAK));
+                    p.vline(m, track.bottom() + 4.0..=track.bottom() + 9.0, egui::Stroke::new(1.5_f32, theme::LINE_STRONG));
                 }
-                p.circle_filled(pos2(x, track.center().y), if dragging { 14.0 } else { 11.0 }, theme::ACCENT_TEXT);
+                let center = pos2(x, track.center().y);
+                if dragging {
+                    p.circle_filled(center, 18.0, egui::Color32::from_rgba_unmultiplied(102, 186, 255, 42));
+                }
+                let r = if dragging { 12.5 } else { 10.5 };
+                p.circle_filled(center, r, theme::TEXT);
+                p.circle_stroke(center, r, egui::Stroke::new(2.5_f32, theme::ACCENT));
             });
         });
         if let Some(v) = send {

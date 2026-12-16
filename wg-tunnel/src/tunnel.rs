@@ -54,7 +54,48 @@ pub type EndpointResolver =
 
 fn system_resolver() -> EndpointResolver {
     Arc::new(|host, port| {
-        Box::pin(async move { Ok(tokio::net::lookup_host((host.as_str(), port)).await?.collect()) })
+        Box::pin(async move {
+            let mut addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port)).await?.collect();
+            // Reine IPv6/NAT64-Mobilfunknetze ohne lokales CLAT erreichen rohe öffentliche IPv4-Endpoints
+            // nur über das DNS64-Präfix (RFC 7050: ipv4only.arpa -> 192.0.0.170 / 192.0.0.171).
+            if let Ok(v4) = host.parse::<Ipv4Addr>() {
+                if !v4.is_private()
+                    && !v4.is_loopback()
+                    && std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+                        .and_then(|s| s.connect((v4, port)))
+                        .is_err()
+                {
+                    if let Ok(Ok(nat64_list)) =
+                        timeout(Duration::from_secs(2), tokio::net::lookup_host(("ipv4only.arpa", port))).await
+                    {
+                        let octets = v4.octets();
+                        for sa in nat64_list {
+                            if let SocketAddr::V6(v6) = sa {
+                                let seg = v6.ip().segments();
+                                let tail = [seg[6], seg[7]];
+                                if tail == [0xc000, 0x00aa] || tail == [0xc000, 0x00ab] {
+                                    let synth = std::net::Ipv6Addr::new(
+                                        seg[0],
+                                        seg[1],
+                                        seg[2],
+                                        seg[3],
+                                        seg[4],
+                                        seg[5],
+                                        u16::from_be_bytes([octets[0], octets[1]]),
+                                        u16::from_be_bytes([octets[2], octets[3]]),
+                                    );
+                                    let cand = SocketAddr::new(IpAddr::V6(synth), port);
+                                    if !addrs.contains(&cand) {
+                                        addrs.push(cand);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(addrs)
+        })
     })
 }
 
@@ -129,9 +170,18 @@ impl WgTunnel {
 
     /// TCP-Verbindung durch den Tunnel, höchstens [`TUNNEL_CONNECT_TIMEOUT`].
     pub async fn connect(&self, host: &str, port: u16) -> io::Result<WgTcpStream> {
+        self.connect_inner(host, port, false).await
+    }
+
+    /// Wie [`Self::connect`], aber mit kleinen Puffern für kurze Prüfverbindungen (Druckersuche).
+    pub async fn connect_small(&self, host: &str, port: u16) -> io::Result<WgTcpStream> {
+        self.connect_inner(host, port, true).await
+    }
+
+    async fn connect_inner(&self, host: &str, port: u16, small: bool) -> io::Result<WgTcpStream> {
         let attempt = async {
             let ip = self.resolve(host).await?;
-            self.open(ip, port).await
+            self.open(ip, port, small).await
         };
         match timeout(TUNNEL_CONNECT_TIMEOUT, attempt).await {
             Ok(result) => result,
@@ -147,14 +197,18 @@ impl WgTunnel {
         }
     }
 
-    async fn open(&self, ip: Ipv4Addr, port: u16) -> io::Result<WgTcpStream> {
+    async fn open(&self, ip: Ipv4Addr, port: u16, small: bool) -> io::Result<WgTcpStream> {
         if self.inner.routes.lookup(ip.into()).is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::HostUnreachable,
                 format!("{ip} liegt außerhalb der AllowedIPs des WireGuard-Profils"),
             ));
         }
-        WgTcpStream::open(self.inner.clone(), SocketAddrV4::new(ip, port)).await
+        if small {
+            WgTcpStream::open_small(self.inner.clone(), SocketAddrV4::new(ip, port)).await
+        } else {
+            WgTcpStream::open(self.inner.clone(), SocketAddrV4::new(ip, port)).await
+        }
     }
 
     async fn resolve(&self, host: &str) -> io::Result<Ipv4Addr> {
@@ -218,7 +272,7 @@ impl WgTunnel {
         for _ in 0..=dns::MAX_CNAMES {
             let id = random_u64() as u16;
             let query = dns::query(id, &name)?;
-            let mut stream = self.open(server, 53).await?;
+            let mut stream = self.open(server, 53, true).await?;
             stream.write_all(&query).await?;
             let len = stream.read_u16().await?;
             let mut msg = vec![0; usize::from(len)];

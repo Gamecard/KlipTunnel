@@ -33,7 +33,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             mode: ConnectionMode::Lan,
-            host: "192.168.1.50".to_owned(),
+            host: String::new(),
             port: DEFAULT_MOONRAKER_PORT,
             api_key: String::new(),
             webcam_url: "/webcam/?action=stream".to_owned(),
@@ -153,6 +153,8 @@ pub type FrameSlot = Option<Arc<VideoFrame>>;
 pub enum AppCommand {
     /// Verbindung mit den gespeicherten Einstellungen herstellen und halten
     Connect,
+    /// Drucker im gewählten Zugangsweg automatisch suchen und direkt verbinden
+    AutoConnect(ConnectionMode),
     Disconnect,
     Printer(PrinterCommand),
     /// Speichert; verbindet neu, wenn sich Ziel, Modus oder Profil geändert haben
@@ -167,8 +169,14 @@ pub enum AppCommand {
     StartCameraScan,
     StopCameraScan,
     DeleteProfile(String),
+    /// Prüft ein WireGuard-Profil eigenständig (echter Handshake, unabhängig vom Drucker)
+    TestWgProfile(String),
+    /// Trennt einen eigenständig aufgebauten WireGuard-Tunnel bzw. bricht die Prüfung ab
+    DisconnectWg,
     /// Im lokalen Netz nach Moonraker suchen; das Ergebnis steht in [`AppSnapshot::discovery`]
     FindPrinters,
+    /// Durch den WireGuard-Tunnel im Heimnetz nach Moonraker suchen
+    FindPrintersViaTunnel,
     /// Suchergebnis verwerfen
     ClearDiscovery,
     /// Systemauswahl für eine G-Code-Datei öffnen und hochladen
@@ -226,6 +234,25 @@ pub enum Discovery {
     Failed(String),
 }
 
+/// Ergebnis der unabhängigen WireGuard-Verbindungsprüfung.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum WgCheckState {
+    #[default]
+    Idle,
+    Testing {
+        profile: String,
+    },
+    Ok {
+        profile: String,
+        endpoint: String,
+        rtt_ms: u64,
+    },
+    Failed {
+        profile: String,
+        error: String,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoticeLevel {
     Info,
@@ -256,6 +283,7 @@ pub struct AppSnapshot {
     pub webcam_error: Option<String>,
     pub scan: ScanState,
     pub discovery: Discovery,
+    pub wg_check: WgCheckState,
     pub notices: Arc<Vec<Notice>>,
 }
 
@@ -273,6 +301,8 @@ pub trait UiHost: Send + Sync + 'static {
     fn insets(&self) -> Insets;
     /// Text aus der Zwischenablage (Einfügen einer `.conf`)
     fn clipboard_text(&self) -> Option<String>;
+    /// Text in die Zwischenablage kopieren (z. B. Fehlermeldungen)
+    fn set_clipboard_text(&self, _text: &str) {}
     /// Live-Scan mit der Kamera möglich
     fn has_camera(&self) -> bool;
     /// Zurück-Taste auf der obersten Ebene: App in den Hintergrund legen

@@ -13,15 +13,21 @@ const KEEPALIVE: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug)]
 pub struct HybridConnector {
     tunnel: Option<WgTunnel>,
+    small_buffers: bool,
 }
 
 impl HybridConnector {
     pub fn lan() -> Self {
-        Self { tunnel: None }
+        Self { tunnel: None, small_buffers: false }
     }
 
     pub fn wireguard(tunnel: WgTunnel) -> Self {
-        Self { tunnel: Some(tunnel) }
+        Self { tunnel: Some(tunnel), small_buffers: false }
+    }
+
+    /// Schlanke Tunnel-Verbindungen (8 KiB / 4 KiB Puffer) für parallele Druckersuche.
+    pub fn wireguard_probe(tunnel: WgTunnel) -> Self {
+        Self { tunnel: Some(tunnel), small_buffers: true }
     }
 
     pub fn tunnel(&self) -> Option<&WgTunnel> {
@@ -50,9 +56,10 @@ async fn connect_lan(host: &str, port: u16) -> io::Result<TcpStream> {
 impl Connector for HybridConnector {
     fn connect<'a>(&'a self, host: &'a str, port: u16) -> BoxFuture<'a, io::Result<HybridStream>> {
         Box::pin(async move {
-            Ok(match &self.tunnel {
-                None => HybridStream::new(ConnectionMode::Lan, connect_lan(host, port).await?),
-                Some(t) => HybridStream::new(ConnectionMode::WireGuard, t.connect(host, port).await?),
+            Ok(match (&self.tunnel, self.small_buffers) {
+                (None, _) => HybridStream::new(ConnectionMode::Lan, connect_lan(host, port).await?),
+                (Some(t), false) => HybridStream::new(ConnectionMode::WireGuard, t.connect(host, port).await?),
+                (Some(t), true) => HybridStream::new(ConnectionMode::WireGuard, t.connect_small(host, port).await?),
             })
         })
     }

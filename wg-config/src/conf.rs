@@ -21,6 +21,8 @@ pub struct ConfError {
     /// Zeilennummer ab 1
     pub line: Option<usize>,
     pub kind: ConfErrorKind,
+    /// Harmloser Strukturhinweis (z. B. Zeichenanzahl), niemals Schlüsselinhalt
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +34,7 @@ pub enum ConfErrorKind {
     UnknownSection,
     OutsideSection,
     InvalidKey(&'static str),
+    PlaceholderKey(&'static str),
     InvalidAddress(&'static str),
     InvalidMtu,
     InvalidEndpoint,
@@ -53,7 +56,17 @@ impl fmt::Display for ConfError {
             Syntax => f.write_str("Eintrag der Form „Name = Wert“ erwartet"),
             UnknownSection => f.write_str("unbekannter Abschnitt, erlaubt sind [Interface] und [Peer]"),
             OutsideSection => f.write_str("Eintrag steht vor dem ersten Abschnitt"),
-            InvalidKey(entry) => write!(f, "{entry} ist kein gültiger Schlüssel (32 Byte Base64)"),
+            InvalidKey(entry) => {
+                write!(f, "{entry} ist kein gültiger Schlüssel (32 Byte Base64)")?;
+                if let Some(detail) = &self.detail {
+                    write!(f, " – {detail}")?;
+                }
+                Ok(())
+            }
+            PlaceholderKey(entry) => write!(
+                f,
+                "{entry} enthält nur einen Platzhalter statt eines Schlüssels – bitte im Router einen neuen Zugang anlegen oder die gespeicherte .conf-Datei importieren"
+            ),
             InvalidAddress(entry) => write!(f, "{entry} enthält eine ungültige IP-Adresse oder Präfixlänge"),
             InvalidMtu => write!(f, "MTU muss eine Zahl von {MIN_MTU} bis 65535 sein"),
             InvalidEndpoint => f.write_str("Endpoint muss die Form „Adresse:Port“ haben (IPv6 in eckigen Klammern)"),
@@ -108,7 +121,7 @@ pub fn parse_conf(name: &str, text: &str) -> Result<WgProfile, ConfError> {
             continue;
         }
 
-        let mut handle = || -> Result<(), K> {
+        let mut handle = || -> Result<(), (K, Option<String>)> {
             if let Some(header) = line.strip_prefix('[') {
                 let header = header.strip_suffix(']').map(str::trim).unwrap_or_default();
                 if header.eq_ignore_ascii_case("interface") {
@@ -125,25 +138,25 @@ pub fn parse_conf(name: &str, text: &str) -> Result<WgProfile, ConfError> {
                         keepalive: None,
                     });
                 } else {
-                    return Err(K::UnknownSection);
+                    return Err((K::UnknownSection, None));
                 }
                 return Ok(());
             }
 
-            let (entry, value) = line.split_once('=').ok_or(K::Syntax)?;
+            let (entry, value) = line.split_once('=').ok_or((K::Syntax, None))?;
             let (entry, value) = (entry.trim().to_ascii_lowercase(), value.trim());
             match section {
-                Section::None => return Err(K::OutsideSection),
+                Section::None => return Err((K::OutsideSection, None)),
                 Section::Interface => match entry.as_str() {
                     "privatekey" => private_key = Some(parse_key("PrivateKey", value)?),
-                    "address" => parse_cidrs("Address", value, &mut addresses)?,
+                    "address" => parse_cidrs("Address", value, &mut addresses).map_err(|k| (k, None))?,
                     // Suchdomänen sind hier erlaubt, für die App aber ohne Bedeutung.
                     "dns" => dns.extend(list(value).filter_map(|v| v.parse::<IpAddr>().ok())),
                     "mtu" => {
                         mtu = match value.parse::<u16>() {
                             Ok(0) => None,
                             Ok(v) if v >= MIN_MTU => Some(v),
-                            _ => return Err(K::InvalidMtu),
+                            _ => return Err((K::InvalidMtu, None)),
                         }
                     }
                     "listenport" | "fwmark" | "table" | "preup" | "postup" | "predown" | "postdown"
@@ -152,7 +165,7 @@ pub fn parse_conf(name: &str, text: &str) -> Result<WgProfile, ConfError> {
                     _ => log::warn!("WireGuard-Konfiguration: unbekannter Eintrag in Zeile {number} übergangen"),
                 },
                 Section::Peer => {
-                    let Some(peer) = peers.last_mut() else { return Err(K::OutsideSection) };
+                    let Some(peer) = peers.last_mut() else { return Err((K::OutsideSection, None)) };
                     match entry.as_str() {
                         "publickey" => peer.public_key = Some(parse_key("PublicKey", value)?),
                         "presharedkey" => {
@@ -160,13 +173,13 @@ pub fn parse_conf(name: &str, text: &str) -> Result<WgProfile, ConfError> {
                             peer.preshared_key =
                                 if value.is_empty() { None } else { Some(parse_key("PresharedKey", value)?) }
                         }
-                        "endpoint" => peer.endpoint = Some(parse_endpoint(value).ok_or(K::InvalidEndpoint)?),
-                        "allowedips" => parse_cidrs("AllowedIPs", value, &mut peer.allowed_ips)?,
+                        "endpoint" => peer.endpoint = Some(parse_endpoint(value).ok_or((K::InvalidEndpoint, None))?),
+                        "allowedips" => parse_cidrs("AllowedIPs", value, &mut peer.allowed_ips).map_err(|k| (k, None))?,
                         "persistentkeepalive" => {
                             peer.keepalive = Some(if value.eq_ignore_ascii_case("off") {
                                 0
                             } else {
-                                value.parse().map_err(|_| K::InvalidKeepalive)?
+                                value.parse().map_err(|_| (K::InvalidKeepalive, None))?
                             })
                         }
                         _ => log::warn!("WireGuard-Konfiguration: unbekannter Eintrag in Zeile {number} übergangen"),
@@ -175,20 +188,20 @@ pub fn parse_conf(name: &str, text: &str) -> Result<WgProfile, ConfError> {
             }
             Ok(())
         };
-        if let Err(kind) = handle() {
-            first_error.get_or_insert(ConfError { line: Some(number), kind });
+        if let Err((kind, detail)) = handle() {
+            first_error.get_or_insert(ConfError { line: Some(number), kind, detail });
         }
     }
 
     // Erst hier, damit beliebiger Text „keine WireGuard-Konfiguration“ statt eines Zeilenfehlers meldet.
     if !seen_interface {
-        return Err(ConfError { line: None, kind: K::NotWireGuard });
+        return Err(ConfError { line: None, kind: K::NotWireGuard, detail: None });
     }
     if let Some(error) = first_error {
         return Err(error);
     }
 
-    let missing = |kind| ConfError { line: None, kind };
+    let missing = |kind| ConfError { line: None, kind, detail: None };
     let private_key = private_key.ok_or(missing(K::MissingPrivateKey))?;
     if addresses.is_empty() {
         return Err(missing(K::MissingAddress));
@@ -202,7 +215,7 @@ pub fn parse_conf(name: &str, text: &str) -> Result<WgProfile, ConfError> {
             Ok(WgPeer {
                 public_key: p
                     .public_key
-                    .ok_or(ConfError { line: Some(p.header_line), kind: K::MissingPublicKey })?,
+                    .ok_or(ConfError { line: Some(p.header_line), kind: K::MissingPublicKey, detail: None })?,
                 preshared_key: p.preshared_key,
                 endpoint: p.endpoint,
                 allowed_ips: p.allowed_ips,
@@ -223,8 +236,35 @@ fn list(value: &str) -> impl Iterator<Item = &str> {
     value.split(',').map(str::trim).filter(|v| !v.is_empty())
 }
 
-fn parse_key(entry: &'static str, value: &str) -> Result<WgKey, ConfErrorKind> {
-    WgKey::from_str(value).map_err(|_| ConfErrorKind::InvalidKey(entry))
+fn parse_key(entry: &'static str, value: &str) -> Result<WgKey, (ConfErrorKind, Option<String>)> {
+    let value = value.split(';').next().unwrap_or_default().trim();
+    WgKey::from_str(value).map_err(|_| {
+        if is_placeholder(value) {
+            (ConfErrorKind::PlaceholderKey(entry), None)
+        } else {
+            let n = value.chars().count();
+            let has_non_b64 = value.chars().any(|c| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '-' | '_')));
+            let detail = if has_non_b64 {
+                format!("gelesen: {n} Zeichen, enthält unzulässige Zeichen")
+            } else {
+                format!("gelesen: {n} Zeichen statt 44")
+            };
+            (ConfErrorKind::InvalidKey(entry), Some(detail))
+        }
+    })
+}
+
+/// Erkennt gängige Router-/Vorlagen-Platzhalter (z. B. `<INSERT_PRIVATE_KEY>`, `********`, `...`, leer).
+fn is_placeholder(value: &str) -> bool {
+    let v = value.trim().trim_matches(|c| c == '"' || c == '\'');
+    v.is_empty()
+        || (v.starts_with('<') && v.ends_with('>'))
+        || (v.starts_with('[') && v.ends_with(']'))
+        || (v.starts_with('{') && v.ends_with('}'))
+        || v.chars().all(|c| matches!(c, '*' | '•' | '.' | '…' | '-' | '_'))
+        || v.eq_ignore_ascii_case("redacted")
+        || v.eq_ignore_ascii_case("hidden")
+        || v.eq_ignore_ascii_case("replace_me")
 }
 
 fn parse_cidrs(entry: &'static str, value: &str, out: &mut Vec<IpCidr>) -> Result<(), ConfErrorKind> {

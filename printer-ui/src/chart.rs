@@ -3,7 +3,8 @@
 use std::collections::VecDeque;
 
 use core_types::PrinterTelemetry;
-use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, WidgetInfo, Role};
+use egui::epaint::{Mesh, Vertex};
+use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo};
 
 use crate::theme;
 
@@ -64,9 +65,10 @@ pub fn show(ui: &mut Ui, history: &TempHistory, now: f64, height: f32) {
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let plot = Rect::from_min_max(rect.min + vec2(30.0, 6.0), rect.max - vec2(2.0, 18.0));
+    let plot = Rect::from_min_max(rect.min + vec2(32.0, 6.0), rect.max - vec2(2.0, 18.0));
     let p = ui.painter();
-    p.rect_filled(plot, 4.0, theme::FIELD);
+    p.rect_filled(plot, 10.0, theme::FIELD);
+    p.rect_stroke(plot, 10.0, Stroke::new(1.0_f32, theme::LINE), StrokeKind::Inside);
 
     let max = history
         .samples
@@ -81,28 +83,33 @@ pub fn show(ui: &mut Ui, history: &TempHistory, now: f64, height: f32) {
     let x = |t: f64| plot.right() - ((now - t) / WINDOW) as f32 * plot.width();
     let y = |v: f64| plot.bottom() - (v / top) as f32 * plot.height();
 
-    let grid = Stroke::new(1.0_f32, Color32::from_rgb(38, 46, 56));
+    let grid = Stroke::new(1.0_f32, Color32::from_rgb(28, 34, 46));
     let mut v = 0.0;
     while v <= top + 0.1 {
-        p.hline(plot.x_range(), y(v), grid);
-        theme::text_at(ui, pos2(plot.left() - 5.0, y(v)), Align2::RIGHT_CENTER, &format!("{v:.0}"), 11.5, theme::WEAK);
+        let yy = y(v);
+        if v > 0.1 && v < top - 0.1 {
+            p.hline(plot.left() + 1.0..=plot.right() - 1.0, yy, grid);
+        }
+        theme::text_at(ui, pos2(plot.left() - 6.0, yy), Align2::RIGHT_CENTER, &format!("{v:.0}"), 11.0, theme::WEAK);
         v += step;
     }
-    let below = plot.bottom() + 3.0;
-    theme::text_at(ui, pos2(plot.left(), below), Align2::LEFT_TOP, "vor 5 min", 11.5, theme::WEAK);
-    theme::text_at(ui, pos2(plot.right(), below), Align2::RIGHT_TOP, "jetzt", 11.5, theme::WEAK);
+    let below = plot.bottom() + 4.0;
+    theme::text_at(ui, pos2(plot.left(), below), Align2::LEFT_TOP, "vor 5 min", 11.0, theme::WEAK);
+    theme::text_at(ui, pos2(plot.right(), below), Align2::RIGHT_TOP, "jetzt", 11.0, theme::WEAK);
 
-    let painter = p.with_clip_rect(plot);
+    let painter = p.with_clip_rect(plot.shrink(1.0));
     for (is_bed, color) in [(true, theme::BED), (false, theme::EXTRUDER)] {
         // Zusammenhängende Stücke einzeln zeichnen.
         let mut actual: Vec<Pos2> = Vec::new();
         let mut target: Vec<Pos2> = Vec::new();
+        let mut last_dot: Option<Pos2> = None;
         let flush = |actual: &mut Vec<Pos2>, target: &mut Vec<Pos2>| {
             if actual.len() > 1 {
-                painter.add(Shape::line(std::mem::take(actual), Stroke::new(2.0_f32, color)));
+                paint_area(&painter, actual, plot.bottom(), color);
+                painter.add(Shape::line(std::mem::take(actual), Stroke::new(2.2_f32, color)));
             }
             if target.len() > 1 {
-                painter.extend(Shape::dashed_line(target, Stroke::new(1.2_f32, color.gamma_multiply(0.7)), 5.0, 4.0));
+                painter.extend(Shape::dashed_line(target, Stroke::new(1.2_f32, color.gamma_multiply(0.65)), 5.0, 4.0));
             }
             actual.clear();
             target.clear();
@@ -124,13 +131,44 @@ pub fn show(ui: &mut Ui, history: &TempHistory, now: f64, height: f32) {
             }
         }
         if let (Some(a), false) = (actual.last().copied(), history.gap) {
-            actual.push(pos2(x(now), a.y));
+            let end = pos2(x(now), a.y);
+            actual.push(end);
+            last_dot = Some(pos2(
+                (end.x - 5.5).clamp(plot.left() + 5.5, plot.right() - 5.5),
+                end.y.clamp(plot.top() + 5.5, plot.bottom() - 5.5),
+            ));
             if let Some(t) = target.last().copied() {
                 target.push(pos2(x(now), t.y));
             }
         }
         flush(&mut actual, &mut target);
+        if let Some(dot) = last_dot {
+            painter.circle_filled(dot, 4.5, color);
+            painter.circle_filled(dot, 2.0, Color32::WHITE);
+        }
     }
+}
+
+/// Halbtransparente Verlaufsfläche unter einer Temperaturkurve.
+fn paint_area(painter: &egui::Painter, pts: &[Pos2], bottom: f32, color: Color32) {
+    if pts.len() < 2 {
+        return;
+    }
+    let top_col = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 52);
+    let bot_col = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0);
+    let mut mesh = Mesh::default();
+    mesh.vertices.reserve(pts.len() * 2);
+    mesh.indices.reserve((pts.len() - 1) * 6);
+    for (i, &pt) in pts.iter().enumerate() {
+        let base = (i * 2) as u32;
+        mesh.vertices.push(Vertex { pos: pt, uv: egui::epaint::WHITE_UV, color: top_col });
+        mesh.vertices.push(Vertex { pos: pos2(pt.x, bottom), uv: egui::epaint::WHITE_UV, color: bot_col });
+        if i > 0 {
+            let prev = base - 2;
+            mesh.indices.extend_from_slice(&[prev, prev + 1, base, prev + 1, base + 1, base]);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
 }
 
 #[cfg(test)]

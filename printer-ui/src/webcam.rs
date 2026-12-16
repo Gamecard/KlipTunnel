@@ -56,7 +56,9 @@ impl FrameTexture {
         let (u0, u1) = if flip_h { (1.0, 0.0) } else { (0.0, 1.0) };
         let (v0, v1) = if flip_v { (1.0, 0.0) } else { (0.0, 1.0) };
         let uv = Rect { min: pos2(u0, v0), max: pos2(u1, v1) };
-        ui.painter().image(t.id(), target, uv, Color32::WHITE);
+        ui.painter().add(egui::Shape::Rect(
+            egui::epaint::RectShape::filled(target, 11.0, Color32::WHITE).with_texture(t.id(), uv),
+        ));
         true
     }
 
@@ -159,10 +161,11 @@ impl PrinterApp {
     fn picture(&mut self, ui: &mut Ui, size: egui::Vec2, now: f64, opened: f64) {
         let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Webcam-Bild"));
-        ui.painter().rect_filled(rect, 8.0, Color32::BLACK);
+        ui.painter().rect_filled(rect, 12.0, Color32::BLACK);
         let s = self.settings();
         let (fh, fv) = (s.webcam_flip_h, s.webcam_flip_v);
-        let has_picture = self.cam.texture.paint(ui, rect, fh, fv);
+        let has_picture = self.cam.texture.paint(ui, rect.shrink(1.0), fh, fv);
+        ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, theme::LINE), egui::StrokeKind::Inside);
 
         let idle = now - self.cam.arrivals.back().copied().unwrap_or(opened);
         let message = if let Some(e) = &self.snap.webcam_error {
@@ -195,12 +198,15 @@ impl PrinterApp {
         let before = settings.clone();
         theme::card(ui, "", |ui| {
             let (w, h) = self.cam.texture.size;
-            let info = if w == 0 {
-                "Kein Bild".to_owned()
+            let (info, live_col) = if w == 0 {
+                ("Kein Bild".to_owned(), theme::WEAK)
             } else {
-                format!("{} Bilder/s · {w} × {h}", fmt::num(self.cam.fps(now), 1))
+                (format!("{} Bilder/s · {w} × {h}", fmt::num(self.cam.fps(now), 1)), theme::OK)
             };
-            ui.label(RichText::new(info).color(theme::WEAK));
+            ui.horizontal(|ui| {
+                theme::dot(ui, live_col);
+                ui.label(theme::semibold(info, 14.0).color(if w == 0 { theme::WEAK } else { theme::TEXT }));
+            });
             ui.label(theme::small("Bild spiegeln"));
             theme::row(ui, 2, |ui, i, w| {
                 let (text, flag) = match i {

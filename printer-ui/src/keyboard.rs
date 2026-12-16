@@ -10,8 +10,8 @@ use core_types::UiHost;
 use egui::text::CCursorRange;
 use egui::text_edit::TextEditState;
 use egui::{
-    pos2, vec2, Align2, Color32, Context, Event, Frame, Id, Key, Modifiers, Pos2, Rect, Response, RichText,
-    Sense, TextEdit, Ui, WidgetInfo, Role,
+    pos2, vec2, Align2, Context, Event, Frame, Id, Key, Modifiers, Pos2, Rect, Response, RichText,
+    Role, Sense, TextEdit, Ui, WidgetInfo,
 };
 
 use crate::icons::{self, Icon};
@@ -253,10 +253,11 @@ impl Keyboard {
             // Sichtbares Feld samt Rand
             let (resp, outer) = if kind == FieldKind::Multiline {
                 let max = (ui.ctx().viewport_rect().height() * 0.28).clamp(90.0, 220.0);
+                let focused = ui.memory(|m| m.has_focus(id));
                 let frame = Frame::new()
                     .fill(theme::FIELD)
-                    .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
-                    .corner_radius(8)
+                    .stroke(egui::Stroke::new(if focused { 1.5_f32 } else { 1.0_f32 }, if focused { theme::ACCENT_TEXT } else { theme::LINE_STRONG }))
+                    .corner_radius(10)
                     .show(ui, |ui| {
                         theme::scroll()
                             .id_salt(id.with("scroll"))
@@ -265,7 +266,7 @@ impl Keyboard {
                                 ui.add(
                                     TextEdit::multiline(text)
                                         .id(id)
-                                        .frame(Frame::NONE.inner_margin(egui::Margin::symmetric(10, 10)))
+                                        .frame(Frame::NONE.inner_margin(egui::Margin::symmetric(12, 10)))
                                         .font(egui::TextStyle::Monospace)
                                         .hint_text(RichText::new(hint).color(theme::WEAK))
                                         .desired_rows(5)
@@ -280,7 +281,7 @@ impl Keyboard {
                     TextEdit::singleline(text)
                         .id(id)
                         .password(password)
-                        .margin(egui::Margin::symmetric(10, 4))
+                        .margin(egui::Margin::symmetric(12, 4))
                         .align(egui::Align2::LEFT_CENTER)
                         .min_size(vec2(width, theme::TOUCH))
                         .hint_text(RichText::new(hint).color(theme::WEAK))
@@ -289,8 +290,9 @@ impl Keyboard {
                 let outer = resp.rect;
                 (resp, outer)
             };
-            if !resp.has_focus() && kind != FieldKind::Multiline {
-                ui.painter().rect_stroke(outer, 3.0, egui::Stroke::new(1.0_f32, theme::LINE), egui::StrokeKind::Inside);
+            if kind != FieldKind::Multiline {
+                let (w_s, c_s) = if resp.has_focus() { (1.5_f32, theme::ACCENT_TEXT) } else { (1.0_f32, theme::LINE_STRONG) };
+                ui.painter().rect_stroke(outer, 10.0, egui::Stroke::new(w_s, c_s), egui::StrokeKind::Inside);
             }
             if me.enabled && me.scroll_frames > 0 && me.target.is_some_and(|t| t.0 == id) {
                 let rect = outer.expand2(vec2(0.0, 24.0));
@@ -492,14 +494,15 @@ impl Keyboard {
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Taste {label}")));
 
         let rect = cell.shrink2(vec2(2.0, 3.0));
-        let fill = match key {
-            _ if on => theme::ACCENT,
-            K::Shift if shifted => theme::ACCENT,
-            K::Done => theme::ACCENT,
-            K::Ch(_) | K::Space => theme::BUTTON,
-            _ => Color32::from_rgb(35, 43, 53),
+        let (fill, stroke) = match key {
+            _ if on => (theme::ACCENT, theme::ACCENT_TEXT),
+            K::Shift if shifted => (theme::ACCENT, theme::ACCENT_TEXT),
+            K::Done => (theme::ACCENT, theme::blend(theme::ACCENT, theme::ACCENT_TEXT, 0.45)),
+            K::Ch(_) | K::Space => (theme::BUTTON, theme::BUTTON_LINE),
+            _ => (theme::SURFACE, theme::LINE),
         };
-        ui.painter().rect_filled(rect, 6.0, fill);
+        ui.painter().rect_filled(rect, 7.0, fill);
+        ui.painter().rect_stroke(rect, 7.0, egui::Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
         let icon = match key {
             K::Shift => Some(Icon::Shift),
             K::Backspace => Some(Icon::Backspace),
@@ -509,7 +512,7 @@ impl Keyboard {
             _ => None,
         };
         if let Some(icon) = icon {
-            let r = Rect::from_center_size(rect.center(), vec2(21.0, 21.0));
+            let r = Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
             icons::paint(ui.painter(), icon, r, theme::TEXT);
             if key == K::Shift && self.shift == Shift::Lock {
                 let y = rect.bottom() - 5.0;
@@ -519,14 +522,14 @@ impl Keyboard {
         }
         let (text, size) = match key {
             K::Space => (String::new(), 14.0),
-            K::To(Layer::Symbols) => ("!#+".to_owned(), 15.0),
-            K::To(Layer::Letters) => ("ABC".to_owned(), 15.0),
-            K::To(Layer::Pad) => ("123".to_owned(), 15.0),
-            K::Paste => (self.message.map_or(label, |m| m.0.to_owned()), 14.5),
-            K::Done => (label, 15.5),
-            _ => (label, 20.0),
+            K::To(Layer::Symbols) => ("!#+".to_owned(), 14.5),
+            K::To(Layer::Letters) => ("ABC".to_owned(), 14.5),
+            K::To(Layer::Pad) => ("123".to_owned(), 14.5),
+            K::Paste => (self.message.map_or(label, |m| m.0.to_owned()), 14.0),
+            K::Done => (label, 15.0),
+            _ => (label, 19.5),
         };
-        theme::text_at(ui, rect.center(), Align2::CENTER_CENTER, &text, size, theme::TEXT);
+        theme::text_semibold_at(ui, rect.center(), Align2::CENTER_CENTER, &text, size, theme::TEXT);
     }
 
     fn shifted(&self, c: char) -> char {

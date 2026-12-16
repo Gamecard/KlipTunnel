@@ -68,8 +68,13 @@ impl PrinterApp {
                 });
             }
             link => {
+                let no_host = self.snap.settings.host.trim().is_empty() && matches!(link, LinkState::Disconnected);
                 let (title, text) = match link {
                     LinkState::Retrying { attempt, error } => (format!("Keine Verbindung (Versuch {attempt})"), error.clone()),
+                    _ if no_host => (
+                        "Kein Drucker eingerichtet".to_owned(),
+                        "Suche deinen Drucker unter Verbindung (im WLAN oder über WireGuard) oder trage seine IP-Adresse ein.".to_owned(),
+                    ),
                     _ => ("Nicht verbunden".to_owned(), "Die Steuerung ist gesperrt, bis die Verbindung steht.".to_owned()),
                 };
                 let retrying = matches!(link, LinkState::Retrying { .. });
@@ -81,14 +86,24 @@ impl PrinterApp {
                     if stale {
                         ui.label(theme::small("Unten steht der letzte bekannte Stand."));
                     }
-                    theme::row(ui, 2, |ui, i, w| {
-                        if i == 0 {
-                            go = ui.add(Btn::new("Einstellungen").width(w)).clicked();
-                        } else {
-                            let label = if retrying { "Jetzt versuchen" } else { "Verbinden" };
-                            connect = ui.add(Btn::new(label).primary().width(w)).clicked();
-                        }
-                    });
+                    if no_host {
+                        theme::row(ui, 2, |ui, i, w| {
+                            if i == 0 {
+                                go = ui.add(Btn::new("Einstellungen").width(w)).clicked();
+                            } else {
+                                connect = ui.add(Btn::new("Suchen & verbinden").primary().rows(2).width(w)).clicked();
+                            }
+                        });
+                    } else {
+                        theme::row(ui, 2, |ui, i, w| {
+                            if i == 0 {
+                                go = ui.add(Btn::new("Einstellungen").width(w)).clicked();
+                            } else {
+                                let label = if retrying { "Jetzt versuchen" } else { "Verbinden" };
+                                connect = ui.add(Btn::new(label).primary().width(w)).clicked();
+                            }
+                        });
+                    }
                 });
                 if go {
                     self.go(Tab::Connection);
@@ -177,28 +192,28 @@ impl PrinterApp {
             }
             // Nach einer Klipper-Abschaltung meldet Moonraker den Auftrag noch als laufend.
             let halted = job.state.is_active() && matches!(t.klippy, KlippyState::Shutdown | KlippyState::Error);
-            let (state, color) = match job.state {
-                _ if halted => ("Unterbrochen", theme::DANGER_TEXT),
-                PrintState::Standby => ("Bereit", theme::WEAK),
-                PrintState::Printing => ("Druckt", theme::OK),
-                PrintState::Paused => ("Pausiert", theme::WARN),
-                PrintState::Complete => ("Fertig", theme::OK),
-                PrintState::Cancelled => ("Abgebrochen", theme::WARN),
-                PrintState::Error => ("Fehler", theme::DANGER_TEXT),
+            let (state, color, pill_bg) = match job.state {
+                _ if halted => ("Unterbrochen", theme::DANGER_TEXT, theme::DANGER_BG),
+                PrintState::Standby => ("Bereit", theme::WEAK, theme::SURFACE),
+                PrintState::Printing => ("Druckt", theme::OK, theme::OK_BG),
+                PrintState::Paused => ("Pausiert", theme::WARN, theme::WARN_BG),
+                PrintState::Complete => ("Fertig", theme::OK, theme::OK_BG),
+                PrintState::Cancelled => ("Abgebrochen", theme::WARN, theme::WARN_BG),
+                PrintState::Error => ("Fehler", theme::DANGER_TEXT, theme::DANGER_BG),
             };
             let name = if job.filename.is_empty() { "Druck ohne Datei" } else { &job.filename };
-            let galley = theme::layout(ui, name, 15.5, theme::TEXT, ui.available_width(), 3, Align::Min);
+            let galley = theme::layout_semibold(ui, name, 15.0, theme::TEXT, ui.available_width(), 3, Align::Min);
             ui.label(galley);
             let fraction = if job.state == PrintState::Complete { 1.0 } else { job.progress.clamp(0.0, 1.0) };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(state).color(color));
+                theme::pill(ui, state, color, pill_bg);
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{} %", fmt::num(fraction * 100.0, 1))).size(18.0));
+                    ui.label(theme::bold(format!("{} %", fmt::num(fraction * 100.0, 1)), 23.0).color(theme::TEXT));
                 });
             });
             let bar = match job.state {
-                _ if halted || !self.connected() => Color32::from_rgb(110, 122, 138),
-                PrintState::Error | PrintState::Cancelled => Color32::from_rgb(110, 122, 138),
+                _ if halted || !self.connected() => Color32::from_rgb(100, 114, 132),
+                PrintState::Error | PrintState::Cancelled => Color32::from_rgb(100, 114, 132),
                 PrintState::Paused => theme::WARN,
                 _ => theme::OK,
             };
@@ -243,7 +258,7 @@ impl PrinterApp {
                         }
                     }
                     _ => {
-                        if ui.add_enabled(ready, Btn::new("Abbrechen").icon(Icon::Stop).width(w).height(50.0)).clicked() {
+                        if ui.add_enabled(ready, Btn::new("Abbrechen").icon(Icon::Stop).tint(theme::DANGER).width(w).height(50.0)).clicked() {
                             self.confirm_danger(
                                 ui.ctx(),
                                 "Druck abbrechen?",
@@ -285,29 +300,58 @@ impl PrinterApp {
             for (kind, heater, color) in
                 [(HeaterKind::Extruder, t.extruder, theme::EXTRUDER), (HeaterKind::Bed, t.heater_bed, theme::BED)]
             {
-                let target_w = 116.0;
-                ui.horizontal(|ui| {
-                    theme::dot(ui, color);
-                    let rest = (ui.available_width() - target_w - GAP).max(40.0);
-                    let (rect, _) = ui.allocate_exact_size(vec2(rest, theme::TOUCH), egui::Sense::hover());
-                    let name = theme::layout(ui, kind.name(), 13.0, theme::WEAK, rest, 1, Align::Min);
-                    ui.painter().galley(rect.min + vec2(0.0, 2.0), name, theme::WEAK);
-                    let missing = if self.connected() { "nicht vorhanden" } else { "–" };
-                    let value = heater.map_or(missing.to_owned(), |h| format!("{} °C", fmt::num(h.temperature, 1)));
-                    let size = if heater.is_some() { 21.0 } else { 15.0 };
-                    let color = if self.connected() { theme::TEXT } else { theme::WEAK };
-                    let value = theme::layout(ui, &value, size, color, rest, 1, Align::Min);
-                    ui.painter().galley(rect.min + vec2(0.0, 18.0), value, color);
-                    let target = heater.map_or(0.0, |h| h.target);
-                    let text = if target > 0.0 { format!("{} °C", fmt::num_short(target, 1)) } else { "Aus".to_owned() };
-                    let btn = Btn::new(&text).sub("Soll").width(target_w).height(48.0).label(format!("Soll {}", kind.name()));
-                    if ui.add_enabled(ready && heater.is_some(), btn).clicked() {
-                        self.open_temp(ui.ctx(), kind, target);
-                    }
-                });
+                let target_w = 112.0;
+                egui::Frame::new()
+                    .fill(theme::SURFACE)
+                    .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
+                    .corner_radius(11)
+                    .inner_margin(egui::Margin { left: 8, right: 8, top: 8, bottom: 8 })
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let (bar_rect, _) = ui.allocate_exact_size(vec2(3.5, 44.0), egui::Sense::hover());
+                            ui.painter().rect_filled(bar_rect, 2.0, color);
+                            let rest = (ui.available_width() - target_w - GAP).max(40.0);
+                            let (rect, _) = ui.allocate_exact_size(vec2(rest, 48.0), egui::Sense::hover());
+                            let p = ui.painter();
+                            let name = theme::layout(ui, kind.name(), 12.5, theme::WEAK, rest, 1, Align::Min);
+                            p.galley(rect.min + vec2(0.0, 1.0), name.clone(), theme::WEAK);
+                            if let Some(h) = heater.filter(|h| self.connected() && h.power > 0.01) {
+                                let pwr = format!("{} %", fmt::num((h.power * 100.0).clamp(0.0, 100.0), 0));
+                                let x_pwr = rect.left() + name.size().x + 8.0;
+                                if x_pwr + 36.0 <= rect.right() {
+                                    theme::text_semibold_at(ui, egui::pos2(x_pwr, rect.top() + 1.0), egui::Align2::LEFT_TOP, &pwr, 11.5, color);
+                                }
+                            }
+                            let missing = if self.connected() { "nicht vorhanden" } else { "–" };
+                            let value = heater.map_or(missing.to_owned(), |h| format!("{} °C", fmt::num(h.temperature, 1)));
+                            let size = if heater.is_some() { 21.5 } else { 14.5 };
+                            let val_col = if self.connected() { theme::TEXT } else { theme::WEAK };
+                            let value = theme::layout_bold(ui, &value, size, val_col, rest, 1, Align::Min);
+                            p.galley(rect.min + vec2(0.0, 16.0), value, val_col);
+                            // Feine Heizleistungs-Leiste am unteren Rand der Heizer-Info
+                            if let Some(h) = heater.filter(|_| self.connected()) {
+                                let pwr = (h.power as f32).clamp(0.0, 1.0);
+                                let track = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.bottom() - 3.5), vec2((rest - 6.0).max(16.0), 3.0));
+                                p.rect_filled(track, 1.5, theme::FIELD);
+                                if pwr > 0.01 {
+                                    p.rect_filled(egui::Rect::from_min_size(track.min, vec2(track.width() * pwr, 3.0)), 1.5, color);
+                                }
+                            }
+                            let target = heater.map_or(0.0, |h| h.target);
+                            let text = if target > 0.0 { format!("{} °C", fmt::num_short(target, 1)) } else { "Aus".to_owned() };
+                            let mut btn = Btn::new(&text).sub("Soll").width(target_w).height(48.0).label(format!("Soll {}", kind.name()));
+                            if target > 0.0 && self.connected() {
+                                btn = btn.tint(color);
+                            }
+                            if ui.add_enabled(ready && heater.is_some(), btn).clicked() {
+                                self.open_temp(ui.ctx(), kind, target);
+                            }
+                        });
+                    });
             }
             let now = ui.input(|i| i.time);
-            chart::show(ui, &self.history, now, 132.0);
+            chart::show(ui, &self.history, now, 144.0);
 
             let mut chosen = None;
             let per_row = if ui.available_width() >= 400.0 { 4 } else { 2 };
@@ -316,7 +360,9 @@ impl PrinterApp {
                 theme::row(ui, per_row, |ui, i, w| {
                     let i = start + i;
                     let Some(p) = TEMP_PRESETS.get(i) else {
-                        if i == TEMP_PRESETS.len() && ui.add_enabled(ready, Btn::new("Abkühlen").sub("alles aus").width(w).height(50.0)).clicked() {
+                        if i == TEMP_PRESETS.len()
+                            && ui.add_enabled(ready, Btn::new("Abkühlen").sub("alles aus").tint(theme::BED).width(w).height(50.0)).clicked()
+                        {
                             chosen = Some(("Abkühlen".to_owned(), PrinterCommand::Cooldown));
                         }
                         return;
@@ -358,7 +404,12 @@ impl PrinterApp {
                 for axis in Axis::ALL {
                     let homed = th.is_homed(axis);
                     let value = if homed { fmt::num(th.position[axis.index()], if axis == Axis::Z { 3 } else { 2 }) } else { "?".to_owned() };
-                    theme::stat(ui, w, &format!("{} in mm", axis.letter()), &value);
+                    let accent = match axis {
+                        Axis::X => theme::DANGER_TEXT,
+                        Axis::Y => theme::OK,
+                        Axis::Z => theme::BED,
+                    };
+                    theme::stat_colored(ui, w, &format!("{} in mm", axis.letter()), &value, Some(accent));
                 }
             });
 
@@ -423,8 +474,10 @@ impl PrinterApp {
                     }
                 });
             }
-            let mid = cell(1.0, 1.0, 0.0);
-            theme::text_at(ui, mid.center(), egui::Align2::CENTER_CENTER, &format!("{step_text} mm"), 14.0, theme::WEAK);
+            let mid = cell(1.0, 1.0, 0.0).shrink(3.0);
+            ui.painter().rect_filled(mid, 10.0, theme::FIELD);
+            ui.painter().rect_stroke(mid, 10.0, egui::Stroke::new(1.0_f32, theme::LINE), egui::StrokeKind::Inside);
+            theme::text_semibold_at(ui, mid.center(), egui::Align2::CENTER_CENTER, &format!("{step_text} mm"), 13.5, theme::ACCENT_TEXT);
         });
     }
 

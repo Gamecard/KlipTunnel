@@ -17,13 +17,24 @@ const PARALLEL: usize = 128;
 /// Fragt jede Adresse auf `port` ab und liefert alle, an denen Moonraker antwortet, nach Adresse sortiert.
 /// Der API-Schlüssel wird dabei bewusst nicht mitgeschickt: er ginge sonst an jedes Gerät mit offenem Port.
 pub async fn discover(connector: Arc<dyn Connector>, hosts: Vec<Ipv4Addr>, port: u16) -> Vec<FoundPrinter> {
-    let limit = Arc::new(Semaphore::new(PARALLEL));
+    discover_with(connector, hosts, port, PARALLEL, CONNECT).await
+}
+
+/// Wie [`discover`], aber mit eigener Parallelität und Verbindungsfrist (z. B. für einen WireGuard-Tunnel).
+pub async fn discover_with(
+    connector: Arc<dyn Connector>,
+    hosts: Vec<Ipv4Addr>,
+    port: u16,
+    parallel: usize,
+    connect_timeout: Duration,
+) -> Vec<FoundPrinter> {
+    let limit = Arc::new(Semaphore::new(parallel.max(1)));
     let mut probes = JoinSet::new();
     for ip in hosts {
         let (connector, limit) = (connector.clone(), limit.clone());
         probes.spawn(async move {
             let _permit = limit.acquire_owned().await.ok()?;
-            Some((ip, probe(&*connector, ip, port).await?))
+            Some((ip, probe(&*connector, ip, port, connect_timeout).await?))
         });
     }
     let mut found = Vec::new();
@@ -35,10 +46,10 @@ pub async fn discover(connector: Arc<dyn Connector>, hosts: Vec<Ipv4Addr>, port:
     found.into_iter().map(|(_, printer)| printer).collect()
 }
 
-async fn probe(connector: &dyn Connector, ip: Ipv4Addr, port: u16) -> Option<FoundPrinter> {
+async fn probe(connector: &dyn Connector, ip: Ipv4Addr, port: u16, connect_timeout: Duration) -> Option<FoundPrinter> {
     let host = ip.to_string();
     // Erst nur anklopfen: die meisten Adressen sind leer.
-    drop(timeout(CONNECT, connector.connect(&host, port)).await.ok()?.ok()?);
+    drop(timeout(connect_timeout, connector.connect(&host, port)).await.ok()?.ok()?);
     let (state, needs_key) = match timeout(REPLY, get(connector, &host, port, "/server/info")).await.ok()? {
         Ok(info) if info.get("klippy_state").is_some() || info.get("moonraker_version").is_some() => {
             (info.get("klippy_state").and_then(Value::as_str).unwrap_or_default().to_owned(), false)

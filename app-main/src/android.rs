@@ -118,7 +118,7 @@ impl Android {
             // SAFETY: globale Referenz im Besitz von `app`; JObject gibt sie beim Verwerfen nicht frei.
             let activity = unsafe { JObject::from_raw(env, activity.cast()) };
             // Eigener Rahmen: gibt lokale Referenzen auch auf dauerhaft angehängten Threads frei.
-            let result = env.with_local_frame(16, |env| f(env, &activity));
+            let result = env.with_local_frame(64, |env| f(env, &activity));
             if env.exception_check() {
                 env.exception_describe();
                 env.exception_clear();
@@ -163,6 +163,159 @@ impl Android {
             })
         })
     }
+
+    /// Ab Android 11 blockiert SELinux `getifaddrs` (NETLINK_ROUTE); die lokalen WLAN-/Ethernet-Adressen
+    /// liefert offiziell `ConnectivityManager.getLinkProperties`.
+    fn query_lan_interfaces(&self) -> Option<Vec<crate::netinfo::Interface>> {
+        use std::net::Ipv4Addr;
+        // android.net.NetworkCapabilities.TRANSPORT_*
+        const TRANSPORT_CELLULAR: i32 = 0;
+        const TRANSPORT_WIFI: i32 = 1;
+        const TRANSPORT_ETHERNET: i32 = 3;
+        const TRANSPORT_VPN: i32 = 4;
+
+        self.with_activity("WLAN-Adressen", |env, activity| {
+            let manager = system_service(env, activity, "connectivity")?;
+            if manager.is_null() {
+                return Ok(Vec::new());
+            }
+            let mut networks = Vec::new();
+            let active = env
+                .call_method(&manager, jni_str!("getActiveNetwork"), jni_sig!("()Landroid/net/Network;"), &[])?
+                .l()?;
+            if !active.is_null() {
+                networks.push(active);
+            }
+            if let Ok(all_val) =
+                env.call_method(&manager, jni_str!("getAllNetworks"), jni_sig!("()[Landroid/net/Network;"), &[])
+            {
+                if let Ok(all_obj) = all_val.l() {
+                    if !all_obj.is_null() {
+                        if let Ok(arr) = env.cast_local::<JObjectArray<JObject>>(all_obj) {
+                            let len = arr.len(env).unwrap_or(0);
+                            for i in 0..len {
+                                if let Ok(net) = arr.get_element(env, i) {
+                                    if !net.is_null() {
+                                        networks.push(net);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if env.exception_check() {
+                env.exception_clear();
+            }
+
+            let mut out = Vec::new();
+            for net in &networks {
+                let _ = env.with_local_frame(32, |env| -> Result<(), JniError> {
+                    let caps = env
+                        .call_method(
+                            &manager,
+                            jni_str!("getNetworkCapabilities"),
+                            jni_sig!("(Landroid/net/Network;)Landroid/net/NetworkCapabilities;"),
+                            &[JValue::Object(net)],
+                        )?
+                        .l()?;
+                    if caps.is_null() {
+                        return Ok(());
+                    }
+                    let mut has_transport = |t: i32| -> Result<bool, JniError> {
+                        env.call_method(&caps, jni_str!("hasTransport"), jni_sig!("(I)Z"), &[JValue::Int(t)])?.z()
+                    };
+                    if has_transport(TRANSPORT_VPN)? {
+                        return Ok(());
+                    }
+                    let is_wifi_or_eth = has_transport(TRANSPORT_WIFI)? || has_transport(TRANSPORT_ETHERNET)?;
+                    let is_cellular = has_transport(TRANSPORT_CELLULAR)?;
+
+                    let props = env
+                        .call_method(
+                            &manager,
+                            jni_str!("getLinkProperties"),
+                            jni_sig!("(Landroid/net/Network;)Landroid/net/LinkProperties;"),
+                            &[JValue::Object(net)],
+                        )?
+                        .l()?;
+                    if props.is_null() {
+                        return Ok(());
+                    }
+                    let raw_name = env
+                        .call_method(&props, jni_str!("getInterfaceName"), jni_sig!("()Ljava/lang/String;"), &[])?
+                        .l()?;
+                    let real_name = if raw_name.is_null() {
+                        String::new()
+                    } else {
+                        env.cast_local::<JString>(raw_name)?.try_to_string(env)?
+                    };
+                    let known_prefix = ["wlan", "swlan", "eth", "en", "wl", "ap", "usb", "rndis"]
+                        .iter()
+                        .any(|p| real_name.starts_with(p));
+                    if !is_wifi_or_eth && (is_cellular || !known_prefix) {
+                        return Ok(());
+                    }
+                    let name = if is_wifi_or_eth || real_name.starts_with("rndis") {
+                        "wlan0".to_owned()
+                    } else {
+                        real_name
+                    };
+
+                    let list = env
+                        .call_method(&props, jni_str!("getLinkAddresses"), jni_sig!("()Ljava/util/List;"), &[])?
+                        .l()?;
+                    if list.is_null() {
+                        return Ok(());
+                    }
+                    let count = env.call_method(&list, jni_str!("size"), jni_sig!("()I"), &[])?.i()?.max(0);
+                    for idx in 0..count {
+                        let link_addr = env
+                            .call_method(
+                                &list,
+                                jni_str!("get"),
+                                jni_sig!("(I)Ljava/lang/Object;"),
+                                &[JValue::Int(idx)],
+                            )?
+                            .l()?;
+                        if link_addr.is_null() {
+                            continue;
+                        }
+                        let prefix = env
+                            .call_method(&link_addr, jni_str!("getPrefixLength"), jni_sig!("()I"), &[])?
+                            .i()?;
+                        let inet = env
+                            .call_method(&link_addr, jni_str!("getAddress"), jni_sig!("()Ljava/net/InetAddress;"), &[])?
+                            .l()?;
+                        if inet.is_null() {
+                            continue;
+                        }
+                        let host = env
+                            .call_method(&inet, jni_str!("getHostAddress"), jni_sig!("()Ljava/lang/String;"), &[])?
+                            .l()?;
+                        if host.is_null() {
+                            continue;
+                        }
+                        let host_str = env.cast_local::<JString>(host)?.try_to_string(env)?;
+                        if let Ok(address) = host_str.parse::<Ipv4Addr>() {
+                            let p = prefix.clamp(0, 32) as u32;
+                            let mask = if p == 0 { 0 } else { !0u32 << (32 - p) };
+                            let netmask = Ipv4Addr::from(mask);
+                            let iface = crate::netinfo::Interface { name: name.clone(), address, netmask };
+                            if !out.contains(&iface) {
+                                out.push(iface);
+                            }
+                        }
+                    }
+                    Ok(())
+                });
+                if env.exception_check() {
+                    env.exception_clear();
+                }
+            }
+            Ok(out)
+        })
+    }
 }
 
 impl UiHost for Android {
@@ -202,6 +355,23 @@ impl UiHost for Android {
         .flatten()
     }
 
+    fn set_clipboard_text(&self, text: &str) {
+        self.with_activity("Zwischenablage schreiben", |env, activity| {
+            let clipboard = system_service(env, activity, "clipboard")?;
+            let label = env.new_string("KlipTunnel")?;
+            let value = env.new_string(text)?;
+            let clip = env
+                .call_static_method(
+                    jni_str!("android/content/ClipData"),
+                    jni_str!("newPlainText"),
+                    jni_sig!("(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"),
+                    &[JValue::Object(&label), JValue::Object(&value)],
+                )?
+                .l()?;
+            env.call_method(&clipboard, jni_str!("setPrimaryClip"), jni_sig!("(Landroid/content/ClipData;)V"), &[JValue::Object(&clip)])?.v()
+        });
+    }
+
     fn has_camera(&self) -> bool {
         self.has_camera
     }
@@ -231,6 +401,12 @@ impl Platform for Android {
             env.call_method(&network, jni_str!("getNetworkHandle"), jni_sig!("()J"), &[])?.j().map(Some)
         })
         .flatten()
+    }
+
+    fn lan_hosts(&self) -> Vec<std::net::Ipv4Addr> {
+        let mut ifaces = self.query_lan_interfaces().unwrap_or_default();
+        ifaces.extend(crate::netinfo::interfaces());
+        crate::netinfo::lan_hosts(&ifaces)
     }
 
     fn has_camera_permission(&self) -> bool {

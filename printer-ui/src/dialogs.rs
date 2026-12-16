@@ -346,7 +346,15 @@ impl PrinterApp {
         }
         match &params {
             Ok(_) => {
-                ui.label(RichText::new(line).monospace().color(theme::ACCENT_TEXT));
+                egui::Frame::new()
+                    .fill(theme::FIELD)
+                    .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
+                    .corner_radius(9)
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(line).monospace().color(theme::ACCENT_TEXT));
+                    });
             }
             Err(e) => theme::hint(ui, e, theme::DANGER_TEXT),
         }
@@ -464,14 +472,26 @@ impl PrinterApp {
             let around = if ui.available_width() > 420.0 { 175.0 } else { 210.0 };
             let h = (area.height() - around).clamp(90.0, 480.0).min(ui.available_width() * aspect);
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), egui::Sense::hover());
-            ui.painter().rect_filled(rect, 8.0, egui::Color32::BLACK);
-            if state == ScanState::Scanning && s.preview.paint(ui, rect, false, false) {
+            ui.painter().rect_filled(rect, 12.0, egui::Color32::BLACK);
+            if state == ScanState::Scanning && s.preview.paint(ui, rect.shrink(1.0), false, false) {
                 let side = rect.width().min(rect.height()) * 0.66;
                 let aim = Rect::from_center_size(rect.center(), vec2(side, side));
-                ui.painter().rect_stroke(aim, 10.0, egui::Stroke::new(2.5_f32, theme::ACCENT_TEXT), egui::StrokeKind::Inside);
+                let arm = (side * 0.2).clamp(14.0, 32.0);
+                let stroke = egui::Stroke::new(3.0_f32, theme::ACCENT_TEXT);
+                let p = ui.painter();
+                for (corner, dx, dy) in [
+                    (aim.left_top(), 1.0, 1.0),
+                    (aim.right_top(), -1.0, 1.0),
+                    (aim.left_bottom(), 1.0, -1.0),
+                    (aim.right_bottom(), -1.0, -1.0),
+                ] {
+                    p.line_segment([corner, corner + vec2(dx * arm, 0.0)], stroke);
+                    p.line_segment([corner, corner + vec2(0.0, dy * arm)], stroke);
+                }
             } else {
                 theme::place(ui, Rect::from_center_size(rect.center(), vec2(34.0, 34.0)), |ui| ui.add(egui::Spinner::new().size(34.0)));
             }
+            ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, theme::LINE), egui::StrokeKind::Inside);
         }
         let mut act = Act::Keep;
         let failed = matches!(state, ScanState::Failed(_));
@@ -513,7 +533,7 @@ fn temp_buttons(ui: &mut Ui, ready: bool) -> Option<usize> {
 }
 
 fn title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(19.0));
+    ui.label(theme::bold(text, 18.5));
 }
 
 fn wg_text_id(serial: u64) -> Id {

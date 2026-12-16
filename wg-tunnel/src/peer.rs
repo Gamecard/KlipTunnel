@@ -143,7 +143,9 @@ impl Peer {
             self.buf.resize(needed, 0);
         }
         let segment = Segment::parse(packet);
-        if segment.is_some_and(|s| s.wants_reply()) {
+        // Nur bereits aufgebaute Verbindungen (!syn) beweisen bei Schweigen einen toten Tunnel;
+        // ein unbeantwortetes SYN heißt oft nur, dass die Ziel-IP im Heimnetz nicht existiert oder aus ist.
+        if segment.is_some_and(|s| !s.syn && s.wants_reply()) {
             self.expecting_since.get_or_insert(now);
         }
         let result = if self.has_session() || segment.is_some_and(|s| s.syn) {

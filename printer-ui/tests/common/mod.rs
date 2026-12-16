@@ -23,6 +23,9 @@ impl UiHost for Host {
     fn clipboard_text(&self) -> Option<String> {
         self.clipboard.lock().unwrap().clone()
     }
+    fn set_clipboard_text(&self, text: &str) {
+        *self.clipboard.lock().unwrap() = Some(text.to_owned());
+    }
     fn has_camera(&self) -> bool {
         *self.camera.lock().unwrap()
     }

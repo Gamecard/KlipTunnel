@@ -31,6 +31,16 @@ impl WgTcpStream {
     /// Legt den Socket an und wartet auf den Aufbau. Wird das Future verworfen, räumt `Drop` auf.
     pub(crate) async fn open(tunnel: Arc<Handle>, remote: SocketAddrV4) -> io::Result<Self> {
         let socket = tunnel.shared.net().open(*remote.ip(), remote.port())?;
+        Self::finish_open(tunnel, socket, remote).await
+    }
+
+    /// Wie [`Self::open`], aber mit kleinen Puffern für kurze Prüf-Abfragen (Druckersuche).
+    pub(crate) async fn open_small(tunnel: Arc<Handle>, remote: SocketAddrV4) -> io::Result<Self> {
+        let socket = tunnel.shared.net().open_sized(*remote.ip(), remote.port(), 8192, 4096)?;
+        Self::finish_open(tunnel, socket, remote).await
+    }
+
+    async fn finish_open(tunnel: Arc<Handle>, socket: SocketHandle, remote: SocketAddrV4) -> io::Result<Self> {
         let stream = Self { tunnel, socket, remote };
         stream.tunnel.shared.notify.notify_one();
         std::future::poll_fn(|cx| stream.poll_connected(cx)).await?;

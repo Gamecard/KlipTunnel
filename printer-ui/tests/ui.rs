@@ -1065,3 +1065,36 @@ fn printer_search() {
     let commands = e.drain();
     assert!(matches!(commands.as_slice(), [A::ClearDiscovery, A::SaveSettings(s)] if s.host == "192.168.1.60"), "{commands:?}");
 }
+
+#[test]
+fn standalone_wireguard_connection_check() {
+    let (mut h, mut e) = start(true, AppSnapshot { link: LinkState::Disconnected, ..snapshot() });
+    tap(&mut h, TABS[4]);
+    sends(&mut h, &mut e, "WireGuard-Verbindung prüfen", A::TestWgProfile("Zuhause".into()));
+
+    e.edit(|s| s.wg_check = WgCheckState::Testing { profile: "Zuhause".into() });
+    h.run_steps(3);
+    sends(&mut h, &mut e, "Prüfung abbrechen", A::DisconnectWg);
+
+    e.edit(|s| {
+        s.wg_check = WgCheckState::Failed {
+            profile: "Zuhause".into(),
+            error: "Keine Antwort vom WireGuard-Server".into(),
+        };
+    });
+    h.run_steps(3);
+    assert!(has_part(&h, "Keine Antwort vom WireGuard-Server"));
+    tap(&mut h, "Fehlertext kopieren");
+    assert_eq!(e.host.clipboard.lock().unwrap().as_deref(), Some("Keine Antwort vom WireGuard-Server"));
+
+    e.edit(|s| {
+        s.wg_check = WgCheckState::Ok {
+            profile: "Zuhause".into(),
+            endpoint: "203.0.113.7:51820".into(),
+            rtt_ms: 42,
+        };
+    });
+    h.run_steps(3);
+    assert!(has_part(&h, "Handshake mit 203.0.113.7:51820 erfolgreich (42 ms)"));
+    sends(&mut h, &mut e, "WireGuard trennen", A::DisconnectWg);
+}

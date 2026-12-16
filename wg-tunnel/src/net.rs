@@ -186,6 +186,10 @@ impl Net {
     }
 
     pub(crate) fn open(&mut self, dst: Ipv4Addr, port: u16) -> io::Result<SocketHandle> {
+        self.open_sized(dst, port, RX_BUFFER, TX_BUFFER)
+    }
+
+    pub(crate) fn open_sized(&mut self, dst: Ipv4Addr, port: u16, rx_len: usize, tx_len: usize) -> io::Result<SocketHandle> {
         if self.ended {
             return Err(ended());
         }
@@ -193,8 +197,8 @@ impl Net {
             .free_port()
             .ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "keine freien lokalen Ports im Tunnel"))?;
         let mut socket = tcp::Socket::new(
-            tcp::SocketBuffer::new(vec![0; RX_BUFFER]),
-            tcp::SocketBuffer::new(vec![0; TX_BUFFER]),
+            tcp::SocketBuffer::new(vec![0; rx_len]),
+            tcp::SocketBuffer::new(vec![0; tx_len]),
         );
         socket.set_nagle_enabled(false);
         socket.set_keep_alive(Some(TCP_KEEPALIVE));
@@ -209,12 +213,12 @@ impl Net {
         Ok(handle)
     }
 
-    /// Der Stream ist weg: ordentlich schließen, oder abbrechen, wenn noch Daten hereinkommen (wie der Kernel).
+    /// Der Stream ist weg: ordentlich schließen, oder sofort verwerfen, wenn noch gar keine Sitzung stand bzw. Daten ungelesen sind.
     pub(crate) fn detach(&mut self, handle: SocketHandle) {
         if let Some(conn) = self.conns.get_mut(&handle) {
             conn.detached = Some(Instant::now());
             let socket = self.sockets.get_mut::<tcp::Socket>(handle);
-            if socket.recv_queue() > 0 {
+            if socket.recv_queue() > 0 || matches!(socket.state(), State::SynSent | State::SynReceived | State::Closed) {
                 socket.abort();
             } else {
                 socket.close();

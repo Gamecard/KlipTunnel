@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Align, Sense, Ui, WidgetInfo, Role};
 use crate::app::PrinterApp;
 use crate::dialogs::Guard;
 use crate::fmt;
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
 use crate::keyboard::{Field, FieldKind};
 use crate::theme::{self, Btn, GAP, TOUCH};
 
@@ -91,7 +91,7 @@ impl PrinterApp {
         }
         let mut chosen = None;
         let order = &self.files.order;
-        let h = 58.0;
+        let h = 62.0;
         theme::scroll().id_salt("dateien").auto_shrink(false).show_rows(ui, h, order.len(), |ui, range| {
             for &i in &order[range] {
                 if file_row(ui, &files[i], h, connected) {
@@ -143,25 +143,36 @@ fn file_row(ui: &mut Ui, f: &GcodeFile, h: f32, enabled: bool) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), sense);
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("Datei {}", f.path)));
-    let fill = if resp.is_pointer_button_down_on() { theme::BUTTON } else { theme::CARD };
-    ui.painter().rect_filled(rect, 8.0, fill);
+    let fill = if resp.is_pointer_button_down_on() {
+        theme::BUTTON
+    } else if resp.hovered() && enabled {
+        theme::SURFACE
+    } else {
+        theme::CARD
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 11.0, fill);
+    p.rect_stroke(rect, 11.0, egui::Stroke::new(1.0_f32, theme::LINE), egui::StrokeKind::Inside);
+    let badge = egui::Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(34.0, 34.0));
+    p.rect_filled(badge, 8.0, theme::SURFACE);
+    icons::paint(p, Icon::Files, egui::Rect::from_center_size(badge.center(), vec2(18.0, 18.0)), if enabled { theme::ACCENT_TEXT } else { theme::WEAK });
     let (dir, name) = match f.path.rsplit_once('/') {
         Some((d, n)) => (format!("{d}/ · "), n),
         None => (String::new(), f.path.as_str()),
     };
-    let w = rect.width() - 24.0;
+    let w = (rect.width() - 64.0).max(20.0);
     let color = if enabled { theme::TEXT } else { theme::WEAK };
-    let title = middle_ellipsis(ui, name, 15.5, color, w);
-    ui.painter().galley(pos2(rect.left() + 12.0, rect.top() + 9.0), title, color);
+    let title = middle_ellipsis(ui, name, 15.0, color, w);
+    p.galley(pos2(rect.left() + 52.0, rect.top() + 10.0), title, color);
     let info = format!("{} · {} · {dir}", fmt::bytes(f.size), fmt::date(f.modified));
-    let info = theme::layout(ui, info.trim_end_matches(" · "), 13.0, theme::WEAK, w, 1, Align::Min);
-    ui.painter().galley(pos2(rect.left() + 12.0, rect.top() + 32.0), info, theme::WEAK);
+    let info = theme::layout(ui, info.trim_end_matches(" · "), 12.5, theme::WEAK, w, 1, Align::Min);
+    p.galley(pos2(rect.left() + 52.0, rect.top() + 33.0), info, theme::WEAK);
     resp.clicked()
 }
 
 /// Kürzt in der Mitte: bei G-Code-Namen unterscheiden sich oft nur die letzten Zeichen.
 fn middle_ellipsis(ui: &Ui, text: &str, size: f32, color: egui::Color32, width: f32) -> Arc<egui::Galley> {
-    let layout = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), egui::FontId::proportional(size), color));
+    let layout = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), theme::font_semibold(size), color));
     let full = layout(text);
     if full.size().x <= width {
         return full;
