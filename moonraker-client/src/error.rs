@@ -30,33 +30,29 @@ impl std::error::Error for MoonrakerError {}
 
 impl fmt::Display for MoonrakerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let l = core_types::i18n::current();
         match self {
             Self::Connect(m) | Self::ConnectionLost(m) | Self::NoVideo(m) | Self::File(m) => f.write_str(m),
-            Self::Timeout(what) => write!(f, "Zeitüberschreitung {what}"),
-            Self::Unauthorized => f.write_str(
-                "Moonraker verweigert den Zugriff: API-Schlüssel in den Einstellungen prüfen oder die Adresse dieses \
-                 Geräts in der moonraker.conf unter [authorization] trusted_clients eintragen",
-            ),
+            Self::Timeout(what) => f.write_str(&l.format("mr.timeout", &[what])),
+            Self::Unauthorized => f.write_str(l.get("mr.unauthorized")),
             Self::Http { status, message } => {
                 let hint = match status {
-                    403 => "Der Server verweigert die Aktion",
-                    404 => "Auf dem Server nicht gefunden",
-                    413 => "Die Datei ist größer, als der Server erlaubt",
-                    502..=504 => "Moonraker ist über den Webserver nicht erreichbar",
-                    _ => "Der Server meldet einen Fehler",
+                    403 => l.get("mr.http_403"),
+                    404 => l.get("mr.http_404"),
+                    413 => l.get("mr.http_413"),
+                    502..=504 => l.get("mr.http_502"),
+                    _ => l.get("mr.http_other"),
                 };
                 write!(f, "{hint} (HTTP {status})")?;
                 if message.is_empty() { Ok(()) } else { write!(f, ": {message}") }
             }
             Self::Rpc { message, .. } => f.write_str(message),
-            Self::KlippyNotReady(m) if m.is_empty() => f.write_str("Klipper ist nicht bereit"),
-            Self::KlippyNotReady(m) => write!(f, "Klipper ist nicht bereit: {m}"),
-            Self::Protocol(m) => write!(f, "Unerwartete Antwort von Moonraker: {m}"),
-            Self::InvalidAddress(m) => write!(f, "Ungültige Adresse: {m}"),
-            Self::HttpsUnsupported => {
-                f.write_str("https:// wird für die Kamera nicht unterstützt, bitte eine http://-Adresse eintragen")
-            }
-            Self::TooManyRedirects => f.write_str("Die Kamera-Adresse leitet zu oft weiter"),
+            Self::KlippyNotReady(m) if m.is_empty() => f.write_str(l.get("mr.klippy_not_ready")),
+            Self::KlippyNotReady(m) => f.write_str(&l.format("mr.klippy_not_ready_detail", &[m])),
+            Self::Protocol(m) => f.write_str(&l.format("mr.protocol", &[m])),
+            Self::InvalidAddress(m) => f.write_str(&l.format("mr.invalid_addr", &[m])),
+            Self::HttpsUnsupported => f.write_str(l.get("mr.https_unsupported")),
+            Self::TooManyRedirects => f.write_str(l.get("mr.too_many_redirects")),
         }
     }
 }
@@ -64,17 +60,12 @@ impl fmt::Display for MoonrakerError {
 impl MoonrakerError {
     pub(crate) fn connect(host: &str, port: u16, e: &io::Error) -> Self {
         let target = crate::url::authority(host, port);
+        let l = core_types::i18n::current();
         Self::Connect(match e.kind() {
-            io::ErrorKind::ConnectionRefused => {
-                format!("{target} verweigert die Verbindung: Läuft der Dienst dort, und stimmt der Port?")
-            }
-            io::ErrorKind::TimedOut => {
-                format!("{target} antwortet nicht (Zeitüberschreitung): Ist der Drucker an und die Adresse richtig?")
-            }
-            io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => {
-                format!("{target} ist aus diesem Netz nicht erreichbar")
-            }
-            _ => format!("Verbindung zu {target} fehlgeschlagen: {e}"),
+            io::ErrorKind::ConnectionRefused => l.format("mr.conn_refused", &[&target]),
+            io::ErrorKind::TimedOut => l.format("mr.conn_timeout", &[&target]),
+            io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => l.format("mr.conn_unreachable", &[&target]),
+            _ => l.format("mr.conn_failed", &[&target, &e]),
         })
     }
 
@@ -118,7 +109,7 @@ impl MoonrakerError {
             return Ok(Self::Unauthorized);
         }
         if message.contains("Klippy Host not connected") || message.contains("Klippy Disconnected") {
-            return Ok(Self::KlippyNotReady("Moonraker hat keine Verbindung zu Klipper".to_owned()));
+            return Ok(Self::KlippyNotReady(core_types::tr!("mr.klippy_disconnected")));
         }
         // Klipper-Befehle scheitern mit 400; dann zählt nur der Klartext.
         if code == 400 && !message.is_empty() {

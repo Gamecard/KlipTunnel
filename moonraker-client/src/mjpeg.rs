@@ -24,24 +24,40 @@ const MAX_PART_HEADER: usize = 16 * 1024;
 const MAX_REDIRECTS: usize = 3;
 const IDLE_LIMIT: Duration = Duration::from_secs(10);
 const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(500);
+/// Bis zu dieser Bildrate wird (wenn verfügbar) per Einzelbild abgerufen, um im Tunnel Datenvolumen zu sparen.
+const SNAPSHOT_SAVER_MAX_FPS: u8 = 5;
 /// So viele fehlgeschlagene Abrufe bzw. unlesbare Bilder in Folge beenden den Stream.
 const MAX_SNAPSHOT_ERRORS: u32 = 3;
 const MAX_BAD_IMAGES: u32 = 30;
 /// 8K reicht für jede Druckerkamera und begrenzt den Speicherbedarf bei kaputten Bildern.
 const MAX_DIMENSION: u32 = 8192;
 
-/// Liest die Kamera und legt immer das neueste Bild in `frames` ab.
-///
-/// Endet mit einem Fehler, sobald der Stream abbricht, oder mit `Ok(())`, wenn niemand mehr `frames` beobachtet.
-/// Abbruch durch Verwerfen der Future.
+/// Liest die Kamera ohne Bildratenbegrenzung und legt immer das neueste Bild in `frames` ab.
 pub async fn run_mjpeg(
     connector: Arc<dyn Connector>,
     config: &MoonrakerConfig,
     webcam_url: &str,
     frames: watch::Sender<FrameSlot>,
 ) -> Result<()> {
+    run_mjpeg_limited(connector, config, webcam_url, None, 0, frames).await
+}
+
+/// Liest die Kamera mit optionaler Bildratenbegrenzung (`max_fps == 0` = unbegrenzt).
+///
+/// Bei niedrigen Bildraten (`1..=5` Bilder/s) versucht der Client zuerst, Einzelbilder über `snapshot_url`
+/// (oder eine aus `webcam_url` abgeleitete `?action=snapshot`-Adresse) abzurufen, damit über Mobilfunk/WireGuard
+/// keine ungenutzten Bilder übertragen werden. Unterstützt die Kamera keine Einzelbilder, fällt er nahtlos auf
+/// den gedrosselten MJPEG-Stream zurück.
+pub async fn run_mjpeg_limited(
+    connector: Arc<dyn Connector>,
+    config: &MoonrakerConfig,
+    webcam_url: &str,
+    snapshot_url: Option<&str>,
+    max_fps: u8,
+    frames: watch::Sender<FrameSlot>,
+) -> Result<()> {
     let (jpeg_tx, jpeg_rx) = watch::channel(Bytes::new());
-    let read = read_stream(&*connector, config, webcam_url, jpeg_tx);
+    let read = read_stream(&*connector, config, webcam_url, snapshot_url, max_fps, jpeg_tx);
     let work = async {
         let decode = decode_latest(jpeg_rx, &frames);
         tokio::pin!(read, decode);
@@ -71,49 +87,124 @@ async fn open(connector: &dyn Connector, config: &MoonrakerConfig, webcam_url: &
         let request = http::request(Method::GET, &host, port, &path, key, http::empty())?;
         let response = timeout(IDLE_LIMIT * 2, http::send(connector, &host, port, request))
             .await
-            .map_err(|_| MoonrakerError::Timeout(format!("– die Kamera unter {} antwortet nicht", url::authority(&host, port))))??;
+            .map_err(|_| MoonrakerError::Timeout(core_types::tr!("mr.cam_no_reply", url::authority(&host, port))))??;
         if !response.status.is_redirection() {
             return Ok(response);
         }
         let location = response.headers.get(header::LOCATION).and_then(|l| std::str::from_utf8(l.as_bytes()).ok());
-        let location = location.ok_or_else(|| MoonrakerError::Protocol("Weiterleitung ohne Ziel".to_owned()))?;
+        let location = location.ok_or_else(|| MoonrakerError::Protocol(core_types::tr!("mr.cam_redirect_no_target")))?;
         (host, port, path) = url::resolve_redirect(location, &host, port, &path)?;
     }
     Err(MoonrakerError::TooManyRedirects)
+}
+
+/// Leitet für bekannte Klipper-Kameradienste (`mjpg-streamer`, `ustreamer`, `crowsnest`) eine Einzelbild-URL ab.
+fn derive_snapshot_url(webcam_url: &str, snapshot_url: Option<&str>) -> Option<String> {
+    if let Some(s) = snapshot_url.map(str::trim).filter(|s| !s.is_empty() && *s != webcam_url.trim()) {
+        return Some(s.to_owned());
+    }
+    let u = webcam_url.trim();
+    let lower = u.to_ascii_lowercase();
+    if let Some(pos) = lower.find("action=stream") {
+        let after = pos + "action=stream".len();
+        if after == lower.len() || matches!(lower.as_bytes()[after], b'&' | b'#') {
+            let mut out = String::with_capacity(u.len() + 2);
+            out.push_str(&u[..pos]);
+            out.push_str("action=snapshot");
+            out.push_str(&u[after..]);
+            return Some(out);
+        }
+    }
+    let (path, query) = match u.find('?') {
+        Some(q) => (&u[..q], &u[q..]),
+        None => (u, ""),
+    };
+    if let Some(prefix) = path.strip_suffix("/stream") {
+        return Some(format!("{prefix}/snapshot{query}"));
+    }
+    None
 }
 
 async fn read_stream(
     connector: &dyn Connector,
     config: &MoonrakerConfig,
     webcam_url: &str,
+    snapshot_url: Option<&str>,
+    max_fps: u8,
     jpegs: watch::Sender<Bytes>,
 ) -> Result<()> {
+    let min_interval = (max_fps > 0).then(|| Duration::from_secs_f64(1.0 / f64::from(max_fps)));
+
+    // Datensparmodus: Bei 1–5 Bildern/s zuerst Einzelbild-Abruf probieren, damit kein voller MJPEG-Stream läuft.
+    if (1..=SNAPSHOT_SAVER_MAX_FPS).contains(&max_fps) {
+        if let Some(snap_url) = derive_snapshot_url(webcam_url, snapshot_url) {
+            if let Ok(resp) = open(connector, config, &snap_url).await {
+                let ct = content_type(&resp);
+                let kind = ct.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+                if resp.status.is_success() && (kind == "image/jpeg" || kind == "image/jpg") {
+                    return poll_snapshots(
+                        connector,
+                        config,
+                        &snap_url,
+                        Some(resp),
+                        min_interval.unwrap_or(SNAPSHOT_INTERVAL),
+                        &jpegs,
+                    )
+                    .await;
+                }
+            }
+            log::debug!("Einzelbild-Abruf unter {snap_url} nicht verfügbar, nutze gedrosselten Stream");
+        }
+    }
+
     let mut response = open(connector, config, webcam_url).await?;
     check_status(&response)?;
     let content_type = content_type(&response);
     let kind = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
     if kind.starts_with("multipart/") {
         let mut parser = MultipartParser::new(boundary(&content_type));
+        let mut next_emit = Instant::now();
         while let Some(chunk) = response.chunk(IDLE_LIMIT).await? {
             parser.push(&chunk);
             while let Some(image) = parser.next_image()? {
-                jpegs.send_replace(image);
+                match min_interval {
+                    None => {
+                        jpegs.send_replace(image);
+                    }
+                    Some(iv) => {
+                        let now = Instant::now();
+                        if now >= next_emit {
+                            jpegs.send_replace(image);
+                            next_emit = now + iv;
+                        }
+                    }
+                }
             }
             if parser.finished {
                 break;
             }
         }
-        return Err(MoonrakerError::ConnectionLost("Die Kamera hat den Stream beendet".to_owned()));
+        return Err(MoonrakerError::ConnectionLost(core_types::tr!("mr.cam_stream_ended")));
     }
     if kind != "image/jpeg" && kind != "image/jpg" {
-        let what = if kind.is_empty() { "nichts Erkennbares".to_owned() } else { format!("„{kind}“") };
-        return Err(MoonrakerError::NoVideo(format!("Unter dieser Adresse liefert der Server kein Kamerabild, sondern {what}")));
+        let what = if kind.is_empty() { core_types::tr!("mr.cam_nothing") } else { format!("„{kind}“") };
+        return Err(MoonrakerError::NoVideo(core_types::tr!("mr.cam_not_video", what)));
     }
+    poll_snapshots(connector, config, webcam_url, Some(response), min_interval.unwrap_or(SNAPSHOT_INTERVAL), &jpegs).await
+}
+
+async fn poll_snapshots(
+    connector: &dyn Connector,
+    config: &MoonrakerConfig,
+    url: &str,
+    mut pending: Option<http::Response>,
+    interval: Duration,
+    jpegs: &watch::Sender<Bytes>,
+) -> Result<()> {
     let mut errors = 0;
-    let mut pending = Some(response);
     loop {
-        let due = Instant::now() + SNAPSHOT_INTERVAL;
-        match snapshot(connector, config, webcam_url, pending.take()).await {
+        let due = Instant::now() + interval;
+        match snapshot(connector, config, url, pending.take()).await {
             Ok(image) => {
                 errors = 0;
                 jpegs.send_replace(image);
@@ -147,10 +238,10 @@ async fn snapshot(
 fn check_status(response: &http::Response) -> Result<()> {
     match response.status.as_u16() {
         200..=299 => Ok(()),
-        401 => Err(MoonrakerError::NoVideo("Die Kamera verlangt eine Anmeldung (HTTP 401)".to_owned())),
-        404 => Err(MoonrakerError::NoVideo("Unter dieser Adresse gibt es keine Kamera (HTTP 404)".to_owned())),
-        status @ 502..=504 => Err(MoonrakerError::NoVideo(format!("Der Kameradienst auf dem Drucker läuft nicht (HTTP {status})"))),
-        status => Err(MoonrakerError::NoVideo(format!("Die Kamera meldet einen Fehler (HTTP {status})"))),
+        401 => Err(MoonrakerError::NoVideo(core_types::tr!("mr.cam_http_401"))),
+        404 => Err(MoonrakerError::NoVideo(core_types::tr!("mr.cam_http_404"))),
+        status @ 502..=504 => Err(MoonrakerError::NoVideo(core_types::tr!("mr.cam_http_502", status))),
+        status => Err(MoonrakerError::NoVideo(core_types::tr!("mr.cam_http_other", status))),
     }
 }
 
@@ -334,7 +425,7 @@ impl MultipartParser {
 }
 
 fn broken(what: &str) -> MoonrakerError {
-    MoonrakerError::NoVideo(format!("Der Kamera-Stream ist fehlerhaft: {what}"))
+    MoonrakerError::NoVideo(core_types::tr!("mr.cam_broken", what))
 }
 
 fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
@@ -360,7 +451,7 @@ async fn decode_latest(mut jpegs: watch::Receiver<Bytes>, frames: &watch::Sender
         let jpeg = jpegs.borrow_and_update().clone();
         let decoded = tokio::task::spawn_blocking(move || decode(&jpeg))
             .await
-            .map_err(|e| MoonrakerError::NoVideo(format!("Das Kamerabild konnte nicht dekodiert werden: {e}")))?;
+            .map_err(|e| MoonrakerError::NoVideo(core_types::tr!("mr.cam_decode_err", e)))?;
         match decoded {
             Ok(frame) => {
                 bad = 0;
@@ -370,7 +461,7 @@ async fn decode_latest(mut jpegs: watch::Receiver<Bytes>, frames: &watch::Sender
                 bad += 1;
                 log::debug!("Kamerabild verworfen: {e}");
                 if bad >= MAX_BAD_IMAGES {
-                    return Err(MoonrakerError::NoVideo(format!("Die Kamera liefert keine lesbaren JPEG-Bilder ({e})")));
+                    return Err(MoonrakerError::NoVideo(core_types::tr!("mr.cam_unreadable", e)));
                 }
             }
         }
@@ -492,5 +583,26 @@ mod tests {
         assert_eq!((a.width, a.height, a.data.len()), (16, 8, 16 * 8 * 4));
         assert!(b.seq > a.seq);
         assert!(decode(b"kein Bild").is_err());
+    }
+
+    #[test]
+    fn snapshot_url_derivation() {
+        assert_eq!(
+            derive_snapshot_url("/webcam/?action=stream", None).as_deref(),
+            Some("/webcam/?action=snapshot")
+        );
+        assert_eq!(
+            derive_snapshot_url("http://192.168.1.44:8080/?action=stream&foo=1", None).as_deref(),
+            Some("http://192.168.1.44:8080/?action=snapshot&foo=1")
+        );
+        assert_eq!(
+            derive_snapshot_url("/webcam/stream", None).as_deref(),
+            Some("/webcam/snapshot")
+        );
+        assert_eq!(
+            derive_snapshot_url("/webcam/?action=stream", Some("/custom/snap.jpg")).as_deref(),
+            Some("/custom/snap.jpg")
+        );
+        assert_eq!(derive_snapshot_url("/webcam.mjpg", None), None);
     }
 }

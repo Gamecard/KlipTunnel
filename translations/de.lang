@@ -1,0 +1,461 @@
+# KlipTunnel – Deutsche Sprachdatei (Vorlage für eigene Übersetzungen)
+#
+# Eigene Übersetzung erstellen:
+# 1. Diese Datei kopieren (z. B. als fr.lang oder eigene.txt).
+# 2. meta.code und meta.name anpassen und die Texte rechts vom „=“ übersetzen.
+# 3. Platzhalter wie {0}, {1} beibehalten; \n erzeugt einen Zeilenumbruch.
+# 4. In der App unter „Verbindung“ → „App & Sprache“ → „Sprachdatei laden“ auswählen.
+# Fehlende Einträge fallen automatisch auf Englisch bzw. Deutsch zurück.
+
+meta.code = de
+meta.name = Deutsch
+meta.decimal_sep = ,
+
+# Bildschirmtastatur (3 Buchstabenreihen)
+kb.row1 = qwertzuiopü
+kb.row2 = asdfghjklöä
+kb.row3 = yxcvbnmß
+kb.key_a11y = Taste {0}
+kb.space = Leerzeichen
+kb.shift = Umschalt
+kb.backspace = Löschen
+kb.left = Cursor links
+kb.right = Cursor rechts
+kb.paste = Einfügen
+kb.enter = Enter
+kb.done = Fertig
+kb.symbols = Symbole
+kb.letters = Buchstaben
+kb.digits = Ziffern
+kb.nothing_copied = Nichts kopiert
+
+# Navigation & Kopfleiste
+tab.dashboard = Dashboard
+tab.webcam = Webcam
+tab.console = Konsole
+tab.files = Dateien
+tab.connection = Verbindung
+nav.tab_a11y = Reiter {0}
+
+status.disconnected = Getrennt
+status.connecting = Verbinde …
+status.retrying = Keine Verbindung, Versuch {0}
+status.printing_pct = Druckt · {0} %
+status.paused_pct = Pausiert · {0} %
+status.ready = Bereit
+status.klipper_startup = Klipper startet …
+status.klipper_shutdown = Klipper: Notabschaltung
+status.klipper_error = Klipper: Fehler
+status.klipper_disconnected = Klipper nicht verbunden
+status.klipper_waiting = Verbunden, warte auf Klipper …
+
+header.status_a11y = Status: {0}
+header.wg_up = WG aktiv
+header.wg_handshaking = WG …
+header.wg_failed = WG Fehler
+header.home_wifi = Heim-WLAN
+header.wg_down = WG aus
+header.estop = NOT-AUS
+
+# NOT-AUS-Dialog & Meldungen
+estop.title = Drucker sofort stoppen?
+estop.body = Heizungen und Motoren werden abgeschaltet, ein laufender Druck ist verloren.
+estop.disconnected_warn = Keine Verbindung zum Drucker: Der Befehl kommt wahrscheinlich nicht an. Im Notfall am Gerät ausschalten!
+estop.confirm = JETZT STOPPEN
+estop.cancel = Zurück, nicht stoppen
+
+notice.one_more = 1 weitere Meldung
+notice.many_more = {0} weitere Meldungen
+notice.a11y = Meldung: {0}
+notice.copied = Kopiert
+notice.copy_error = Fehler kopieren
+
+# Dashboard
+dash.connecting = Verbindung wird aufgebaut …
+dash.retrying_title = Keine Verbindung (Versuch {0})
+dash.no_printer_title = Kein Drucker eingerichtet
+dash.no_printer_body = Suche deinen Drucker unter Verbindung (im WLAN oder über WireGuard) oder trage seine IP-Adresse ein.
+dash.disconnected_title = Nicht verbunden
+dash.disconnected_body = Die Steuerung ist gesperrt, bis die Verbindung steht.
+dash.last_known_state = Unten steht der letzte bekannte Stand.
+dash.btn_settings = Einstellungen
+dash.btn_find_connect = Suchen & verbinden
+dash.btn_retry_now = Jetzt versuchen
+dash.btn_connect = Verbinden
+
+klippy.startup_title = Klipper startet …
+klippy.startup_body = Bitte einen Moment warten.
+klippy.unreachable_title = Klipper nicht erreichbar
+klippy.unreachable_body = Moonraker läuft, hat aber keine Verbindung zum Klipper-Dienst.
+klippy.shutdown_title = Klipper hat abgeschaltet
+klippy.error_title = Klipper meldet einen Fehler
+klippy.no_reason = Klipper nennt keinen Grund.
+klippy.firmware_restart = Firmware-Neustart
+klippy.klipper_restart = Klipper-Neustart
+klippy.restart_confirm_body = Ein Druckauftrag ist aktiv. Der Neustart bricht ihn ab und schaltet die Heizungen aus.
+klippy.restart_confirm_btn = Neu starten
+
+job.card_title = Druckauftrag
+job.empty = Kein Druckauftrag geladen
+job.select_file = Datei auswählen
+job.state_halted = Unterbrochen
+job.state_standby = Bereit
+job.state_printing = Druckt
+job.state_paused = Pausiert
+job.state_complete = Fertig
+job.state_cancelled = Abgebrochen
+job.state_error = Fehler
+job.no_filename = Druck ohne Datei
+job.layer = Schicht
+job.elapsed = Verstrichen
+job.remaining = Restzeit
+job.eta = Voraussichtlich fertig
+job.resume = Fortsetzen
+job.pause = Pause
+job.cancel = Abbrechen
+job.cancel_title = Druck abbrechen?
+job.cancel_body = „{0}“ wird beendet und lässt sich nicht fortsetzen.
+job.cancel_btn = Druck abbrechen
+job.print = Drucken
+job.reprint = Erneut drucken
+job.start_title = Druck starten?
+job.start_body = {0}\n\nIst das Druckbett frei?
+job.start_btn = Druck starten
+
+temp.card_title = Temperaturen
+temp.extruder = Extruder
+temp.bed = Heizbett
+temp.missing = nicht vorhanden
+temp.off = Aus
+temp.target_sub = Soll
+temp.target_a11y = Soll {0}
+temp.cooldown = Abkühlen
+temp.cooldown_sub = alles aus
+temp.preset_name = Vorgabe {0}
+temp.override_title = {0} trotz Druck?
+temp.override_body = Ein Druckauftrag ist aktiv. Andere Temperaturen können den Druck ruinieren.
+temp.override_btn = Trotzdem setzen
+
+tool.card_title = Toolhead
+tool.axis_mm = {0} in mm
+tool.locked_not_ready = Gesperrt, solange Klipper nicht bereit ist.
+tool.locked_printing = Während des Drucks sind Verfahren und Referenzieren gesperrt.
+tool.locked_paused = Druck pausiert: Verfahren ist möglich, Referenzieren gesperrt.
+tool.unhomed_hint = Nicht referenziert: {0}. Vor dem Verfahren Home ausführen.
+tool.home_label = Referenzieren (Home)
+tool.home_all = Alle
+tool.home_all_a11y = Home alle
+tool.home_axis_a11y = Home {0}
+tool.step_label = Schrittweite in mm
+tool.jog_plus_a11y = {0} plus
+tool.jog_minus_a11y = {0} minus
+
+factor.card_title = Regler
+factor.speed = Geschwindigkeit
+factor.flow = Fluss
+factor.fan = Bauteillüfter
+factor.no_fan = Der Drucker meldet keinen Bauteillüfter.
+slider.decrease_a11y = {0} verringern
+slider.increase_a11y = {0} erhöhen
+
+chart.a11y = Temperaturverlauf
+chart.5min_ago = vor 5 min
+chart.now = jetzt
+
+# Webcam
+cam.image_a11y = Webcam-Bild
+cam.not_connected = Keine Verbindung zum Drucker
+cam.no_url = Keine Webcam-URL eingetragen (Reiter Verbindung)
+cam.stalled = Keine neuen Bilder seit {0}
+cam.waiting = Warte auf das erste Bild …
+cam.no_image = Kein Bild
+cam.fps_info = {0} Bilder/s · {1} × {2}
+cam.fps_limit_label = Bildrate begrenzen (Bilder/s)
+cam.fps_max = Max
+cam.fps_saving_hint = Spart Datenvolumen (Einzelbilder)
+cam.flip_label = Bild spiegeln
+cam.flip_h = Horizontal
+cam.flip_v = Vertikal
+cam.flip_h_a11y = Spiegeln horizontal
+cam.flip_v_a11y = Spiegeln vertikal
+cam.cameras_title = Kameras
+cam.no_cameras = Der Drucker meldet keine Kameras. Die URL lässt sich im Reiter Verbindung eintragen.
+cam.unnamed = Ohne Namen
+
+# Konsole & Makros
+con.tab_console = Konsole
+con.tab_macros = Makros
+con.empty = Noch keine Ausgabe
+con.clear_a11y = Konsole leeren
+con.to_bottom = Zum Ende
+con.input_hint = G-Code eingeben
+con.disconnected_hint = Nicht verbunden
+con.history_prev_a11y = Verlauf zurück
+con.history_next_a11y = Verlauf vor
+con.send_a11y = Senden
+con.macro_search_hint = Makro suchen
+con.macro_refresh_a11y = Makros neu laden
+con.no_macros = Keine Makros vorhanden
+con.no_macro_found = Kein Makro gefunden
+con.one_param = 1 Parameter
+con.many_params = {0} Parameter
+con.run_macro_title = {0} ausführen?
+con.run_macro_body = Ein Druckauftrag ist aktiv. Das Makro greift in den laufenden Druck ein.
+con.run_btn = Ausführen
+
+# Dateien
+files.sort_newest = Neueste
+files.sort_name = Name
+files.sort_a11y = Sortieren: {0}
+files.search_hint = Datei suchen
+files.refresh_a11y = Dateien aktualisieren
+files.none_found = Keine Datei gefunden
+files.none_on_printer = Keine G-Code-Dateien auf dem Drucker
+files.disconnected = Nicht verbunden
+files.uploading = Lade hoch: {0}
+files.upload_progress = {0} von {1} · {2} %
+files.upload_btn = Hochladen
+files.upload_print_btn = Hochladen und drucken
+files.upload_print_title = Hochladen und drucken?
+files.upload_print_body = Nach dem Hochladen startet der Druck ohne weitere Rückfrage. Ist das Druckbett frei?
+files.choose_file_btn = Datei wählen
+files.row_a11y = Datei {0}
+
+# Verbindung, WireGuard & App
+conn.err_port = Der Port muss zwischen 1 und 65535 liegen (üblich ist 7125).
+conn.err_api_key = Der API-Schlüssel enthält unzulässige Zeichen.
+conn.err_no_wg_profile = Für den Tunnel bitte unten zuerst ein WireGuard-Profil anlegen und auswählen.
+conn.card_title = Verbindung
+conn.state_disconnected = Getrennt
+conn.state_connecting = Verbindung wird aufgebaut …
+conn.state_connected = Verbunden
+conn.state_retrying = Unterbrochen, Versuch {0} läuft
+conn.wg_direct_home = Direkt im Heim-WLAN
+conn.wg_off = WireGuard: Aus
+conn.wg_handshaking = WireGuard: Handshake …
+conn.wg_active = WireGuard: Aktiv
+conn.wg_error = WireGuard: Fehler
+conn.tunnel_stats = Tunnel aktiv · {0} ↓ / {1} ↑
+conn.tunnel_named_stats = Tunnel „{0}“ aktiv · {1} ↓ / {2} ↑
+conn.search_wg_building = WireGuard-Tunnel wird aufgebaut …
+conn.search_wg_scanning = Tunnel steht – suche Drucker im Heimnetz …
+conn.search_scanning = Suche nach Drucker …
+conn.no_host_wg_up = WireGuard-Tunnel steht – Drucker suchen oder unten IP eintragen.
+conn.no_host_wg = Noch kein Drucker eingetragen – „Verbinden“ baut WireGuard auf und sucht den Drucker.
+conn.no_host_lan = Noch kein Drucker eingetragen – „Verbinden“ sucht automatisch.
+conn.via_lan = direkt im LAN
+conn.via_wg = über WireGuard
+conn.via_wg_profile = über WireGuard-Profil „{0}“
+conn.btn_searching = Suche Drucker …
+conn.btn_connect = Verbinden
+conn.btn_disconnect_tunnel = Tunnel trennen
+conn.btn_disconnect = Trennen
+conn.btn_reconnect = Neu verbinden
+
+conn.printer_card = Drucker
+conn.access_mode = Zugangsweg
+conn.mode_lan = Direkt (LAN)
+conn.mode_wg = WireGuard (App-Tunnel)
+conn.host_label = IP-Adresse oder Name
+conn.host_hint = IP-Adresse eingeben
+conn.port_label = Port
+conn.webcam_label = Webcam-URL
+conn.api_key_label = API-Schlüssel (meist nicht nötig)
+conn.api_key_hint = leer = keiner
+conn.unsaved_changes = Änderungen sind noch nicht gespeichert.
+conn.btn_discard = Verwerfen
+conn.btn_save = Speichern
+
+conn.find_running = Suche läuft …
+conn.find_wg = Drucker über WireGuard suchen
+conn.find_lan = Drucker im WLAN suchen
+conn.find_none_wg_up = WireGuard-Tunnel steht, aber kein Drucker antwortet im Heimnetz. Ist der Drucker eingeschaltet? Unten kann die IP auch manuell eingetragen werden.
+conn.find_none_wg = Kein Drucker über WireGuard gefunden. Läuft der Drucker im Heimnetz und erlaubt das WireGuard-Profil den Zugriff?
+conn.find_none_lan = Kein Drucker gefunden. Ist er eingeschaltet und im selben WLAN wie dieses Gerät?
+conn.found_tap_hint = Gefunden – zum Übernehmen antippen
+conn.found_a11y = Drucker {0} {1}
+conn.found_needs_key = API-Schlüssel nötig
+conn.found_ready = bereit
+conn.found_startup = startet
+conn.found_shutdown = abgeschaltet
+conn.found_error = Fehler
+conn.found_disconnected = Klipper läuft nicht
+
+conn.tunnel_card = Tunnel-Status
+conn.tunnel_off = Aus
+conn.tunnel_handshaking = Handshake läuft …
+conn.tunnel_active = Aktiv
+conn.tunnel_failed = Fehler
+conn.endpoint = Endpunkt
+conn.last_handshake = Letzter Handshake
+conn.no_handshake = noch keiner
+conn.rx = Empfangen
+conn.tx = Gesendet
+
+conn.profiles_card = WireGuard-Profile
+conn.no_profiles = Noch kein Profil vorhanden
+conn.profile_a11y = Profil {0}
+conn.delete_profile_a11y = Profil {0} löschen
+conn.delete_profile_title = Profil löschen?
+conn.delete_profile_body = „{0}“ wird mit seinem Schlüssel dauerhaft vom Gerät entfernt.{1}
+conn.delete_profile_in_use = Die Verbindung läuft darüber und geht dabei verloren.
+conn.delete_btn = Löschen
+conn.wg_testing = Prüfe WireGuard-Verbindung „{0}“ …
+conn.wg_cancel_test = Prüfung abbrechen
+conn.wg_test_btn = WireGuard-Verbindung prüfen
+conn.wg_disconnect_btn = WireGuard trennen
+conn.wg_server_fallback = Server
+conn.wg_test_ok = WireGuard-Verbindung „{0}“ steht! Handshake mit {1} erfolgreich ({2} ms).
+conn.wg_error_copied = Fehler kopiert
+conn.wg_copy_error = Fehlertext kopieren
+conn.add_profile = Profil hinzufügen
+conn.scan_qr = QR-Code scannen
+conn.open_qr_image = QR-Bild öffnen
+conn.open_file = Datei öffnen
+conn.paste_text = Text einfügen
+
+conn.klipper_card = Klipper
+conn.version_label = Version
+
+app.card_title = App & Sprache
+app.version_label = KlipTunnel-Version
+app.language_label = Sprache
+app.load_lang_file = Sprachdatei laden
+app.copy_lang_template = Vorlage kopieren
+app.template_copied = Sprachvorlage in die Zwischenablage kopiert.
+app.remove_custom_lang_a11y = Eigene Sprachdatei entfernen
+app.custom_lang_loaded = Sprache „{0}“ geladen ({1} Einträge).
+app.custom_lang_removed = Eigene Sprachdatei entfernt.
+app.custom_lang_hint = Eigene Übersetzungen lassen sich als .lang- oder .txt-Datei laden.
+
+# Dialoge
+dlg.back = Zurück
+dlg.cancel = Abbrechen
+dlg.guard_job_running = Es läuft bereits ein Druckauftrag.
+dlg.guard_job_ended = Der Druckauftrag ist schon beendet.
+dlg.guard_disconnected = Keine Verbindung zum Drucker.
+dlg.guard_not_ready = Klipper ist nicht bereit.
+dlg.temp_title = Solltemperatur {0}
+dlg.temp_range = {0}Grad Celsius (0 bis {1})
+dlg.temp_hint = z. B. 210
+dlg.printer_not_ready = Der Drucker ist gerade nicht bereit.
+dlg.temp_err_range = Bitte eine Zahl zwischen 0 und {0} eingeben.
+dlg.temp_off = Aus (0 °C)
+dlg.temp_set = Setzen
+dlg.macro_no_default = ohne Vorgabe
+dlg.macro_bad_chars = {0}: Die Zeichen " ; # sind hier nicht erlaubt.
+dlg.wg_title = WireGuard-Konfiguration einfügen
+dlg.wg_profile_name = Profilname
+dlg.wg_name_exists = Ein Profil mit diesem Namen gibt es schon.
+dlg.wg_conf_content = Inhalt der .conf-Datei
+dlg.wg_from_clipboard = Aus Zwischenablage
+dlg.wg_clipboard_empty = Die Zwischenablage enthält keinen Text.
+dlg.wg_clear = Feld leeren
+dlg.wg_import = Importieren
+dlg.wg_err_no_name = Bitte einen Profilnamen eingeben.
+dlg.wg_err_no_text = Bitte den Inhalt der .conf-Datei einfügen.
+dlg.wg_err_no_interface = Der Abschnitt [Interface] mit PrivateKey fehlt.
+dlg.wg_err_no_peer = Der Abschnitt [Peer] mit PublicKey fehlt.
+dlg.scan_title = QR-Code scannen
+dlg.scan_starting = Kamera wird gestartet …
+dlg.scan_permission = Bitte den Kamerazugriff erlauben.
+dlg.scan_aim = Den QR-Code so nah heranholen, dass er den Rahmen füllt.
+dlg.scan_failed = Der Scan hat nicht geklappt.
+dlg.scan_retry = Erneut scannen
+
+# Formatierung & Eingabeprüfung
+fmt.ago = vor {0}
+fmt.weekdays = Mo,Di,Mi,Do,Fr,Sa,So
+fmt.tomorrow = morgen {0}
+fmt.today = heute {0}
+fmt.date_unknown = Datum unbekannt
+fmt.err_https_host = https wird nicht unterstützt. Bitte nur die Adresse eingeben, z. B. 192.168.1.50
+fmt.err_empty_host = Bitte die IP-Adresse oder den Namen des Druckers eingeben.
+fmt.err_bad_port = „{0}“ ist kein gültiger Port (1 bis 65535).
+fmt.err_ipv6_bracket = Schließende Klammer „]“ der IPv6-Adresse fehlt.
+fmt.err_bad_ipv6 = „{0}“ ist keine gültige IPv6-Adresse.
+fmt.err_after_bracket = Nach „]“ darf nur noch „:Port“ folgen.
+fmt.err_bad_address = „{0}“ ist keine gültige Adresse.
+fmt.err_missing_host_before_colon = Vor dem Doppelpunkt fehlt die Adresse.
+fmt.err_bad_ip = „{0}“ ist keine gültige IP-Adresse.
+fmt.err_bad_hostname = „{0}“ ist kein gültiger Hostname.
+fmt.err_webcam_spaces = Die Webcam-URL darf keine Leerzeichen enthalten.
+fmt.err_webcam_https = https wird für die Webcam nicht unterstützt.
+fmt.err_webcam_prefix = Die Webcam-URL muss mit „/“ oder „http://“ beginnen.
+
+# Hintergrund-Engine & Netzwerk
+eng.not_connected = Nicht mit dem Drucker verbunden – Befehl wurde nicht ausgeführt.
+eng.estop_no_tunnel = NOT-AUS nicht gesendet: Der WireGuard-Tunnel ist nicht aktiv!
+eng.estop_ok = NOT-AUS ausgelöst – Klipper ist gestoppt.
+eng.estop_failed = NOT-AUS FEHLGESCHLAGEN: {0}. Drucker am Netzschalter ausschalten!
+eng.save_failed = Einstellungen konnten nicht gespeichert werden: {0}
+eng.no_host = Bitte zuerst einen Drucker suchen oder seine IP-Adresse eintragen.
+eng.no_wg_profile = Für den WireGuard-Modus muss zuerst ein Profil importiert und ausgewählt werden.
+eng.wg_unreadable = WireGuard-Profil „{0}“ ist nicht lesbar: {1}
+eng.upload_aborted = Hochladen von „{0}“ abgebrochen: Verbindung getrennt.
+eng.upload_ok = „{0}“ wurde hochgeladen.
+eng.upload_failed = Hochladen von „{0}“ fehlgeschlagen: {1}
+eng.upload_no_conn = „{0}“ wurde nicht hochgeladen: keine Verbindung zum Drucker.
+eng.printer_found = Drucker gefunden: {0}
+eng.printer_needs_auth = Drucker {0} gefunden, aber Moonraker verweigert den Zugriff (API-Schlüssel eintragen oder Subnetz in moonraker.conf unter trusted_clients freigeben).
+eng.wg_up_no_printer = WireGuard-Tunnel steht, aber im Heimnetz antwortet kein Drucker auf Port {0}. Ist der Drucker eingeschaltet? Unten kann die IP auch manuell eingetragen werden.
+eng.no_printer_found = Kein Drucker gefunden. Bitte prüfen, ob der Drucker eingeschaltet und erreichbar ist.
+eng.multiple_printers = Mehrere Drucker gefunden – bitte den gewünschten Drucker antippen.
+eng.wg_check_ok = WireGuard „{0}“ verbunden ({1}, {2} ms).
+eng.webcam_ended = Der Webcam-Stream wurde beendet.
+eng.wifi_required = Die Suche im WLAN geht nur bei aktiver WLAN-Verbindung. Von unterwegs „WireGuard (App-Tunnel)“ wählen.
+eng.import_wg_first = Bitte unten zuerst ein WireGuard-Profil importieren und auswählen.
+eng.wg_no_private_net = Das WireGuard-Profil erlaubt keinen Zugriff auf ein privates Heimnetz (AllowedIPs prüfen).
+eng.invalid_wg_conf = Keine gültige WireGuard-Konfiguration: {0}
+eng.profile_save_failed = Profil konnte nicht gespeichert werden: {0}
+eng.profile_imported = WireGuard-Profil „{0}“ importiert.
+eng.profile_delete_failed = Profil konnte nicht gelöscht werden: {0}
+eng.add_wg_first = Bitte zuerst ein WireGuard-Profil hinzufügen.
+eng.no_camera_perm = Keine Kamerafreigabe. Sie lässt sich in den Android-Einstellungen unter Apps → KlipTunnel → Berechtigungen erteilen.
+eng.peer_fallback = Gegenstelle
+eng.wg_conn_failed = WireGuard-Verbindung zu {0} fehlgeschlagen: {1}
+eng.wg_tunnel_ended = WireGuard-Tunnel wurde beendet.
+eng.wg_timeout_wifi = Keine Antwort vom WireGuard-Server {0} (Zeitüberschreitung). Hinweis: Dieses Smartphone ist gerade mit einem WLAN verbunden – viele Router (z. B. UniFi) blockieren WireGuard aus dem eigenen Heim-WLAN. Bitte WLAN am Handy kurz ausschalten und über Mobilfunk erneut prüfen.
+eng.wg_timeout_mobile = Keine Antwort vom WireGuard-Server {0} (Zeitüberschreitung). Bitte prüfen: 1. Hat das Smartphone Internetempfang? 2. Stimmt die öffentliche IP/Domain und UDP-Portfreigabe am Router? 3. Ist dieser WireGuard-Zugang im Router aktiv?
+eng.wg_tunnel_failed = WireGuard-Tunnel fehlgeschlagen: {0}
+eng.wg_no_reply = WireGuard-Tunnel antwortet nicht. Im eigenen Heim-WLAN bitte „Direkt (LAN)“ wählen; von unterwegs Endpunkt und Schlüssel prüfen.
+eng.neither_wg_nor_lan = Weder der WireGuard-Server noch ein Drucker im aktuellen WLAN (Port {0}) hat geantwortet. Ist der Drucker eingeschaltet?
+lang.err_empty = Die Datei enthält keine erkennbaren Übersetzungen (Format: schluessel = Text).
+lang.err_save = Sprachdatei konnte nicht gespeichert werden: {0}
+
+# Moonraker-, Kamera- & QR-Fehler
+mr.timeout = Zeitüberschreitung {0}
+mr.cam_no_reply = – die Kamera unter {0} antwortet nicht
+mr.cam_redirect_no_target = Weiterleitung ohne Ziel
+mr.cam_stream_ended = Die Kamera hat den Stream beendet
+mr.cam_nothing = nichts Erkennbares
+mr.cam_not_video = Unter dieser Adresse liefert der Server kein Kamerabild, sondern {0}
+mr.cam_http_401 = Die Kamera verlangt eine Anmeldung (HTTP 401)
+mr.cam_http_404 = Unter dieser Adresse gibt es keine Kamera (HTTP 404)
+mr.cam_http_502 = Der Kameradienst auf dem Drucker läuft nicht (HTTP {0})
+mr.cam_http_other = Die Kamera meldet einen Fehler (HTTP {0})
+mr.cam_broken = Der Kamera-Stream ist fehlerhaft: {0}
+mr.cam_decode_err = Das Kamerabild konnte nicht dekodiert werden: {0}
+mr.cam_unreadable = Die Kamera liefert keine lesbaren JPEG-Bilder ({0})
+mr.unauthorized = Moonraker verweigert den Zugriff: API-Schlüssel in den Einstellungen prüfen oder die Adresse dieses Geräts in der moonraker.conf unter [authorization] trusted_clients eintragen
+mr.http_403 = Der Server verweigert die Aktion
+mr.http_404 = Auf dem Server nicht gefunden
+mr.http_413 = Die Datei ist größer, als der Server erlaubt
+mr.http_502 = Moonraker ist über den Webserver nicht erreichbar
+mr.http_other = Der Server meldet einen Fehler
+mr.klippy_not_ready = Klipper ist nicht bereit
+mr.klippy_not_ready_detail = Klipper ist nicht bereit: {0}
+mr.klippy_disconnected = Moonraker hat keine Verbindung zu Klipper
+mr.protocol = Unerwartete Antwort von Moonraker: {0}
+mr.invalid_addr = Ungültige Adresse: {0}
+mr.https_unsupported = https:// wird für die Kamera nicht unterstützt, bitte eine http://-Adresse eintragen
+mr.too_many_redirects = Die Kamera-Adresse leitet zu oft weiter
+mr.conn_refused = {0} verweigert die Verbindung: Läuft der Dienst dort, und stimmt der Port?
+mr.conn_timeout = {0} antwortet nicht (Zeitüberschreitung): Ist der Drucker an und die Adresse richtig?
+mr.conn_unreachable = {0} ist aus diesem Netz nicht erreichbar
+mr.conn_failed = Verbindung zu {0} fehlgeschlagen: {1}
+
+qr.unsupported = Bildformat nicht unterstützt (nur PNG und JPEG)
+qr.too_large = Das Bild ist zu groß
+qr.damaged = Das Bild ist beschädigt oder unvollständig
+qr.not_found = Im Bild wurde kein lesbarer QR-Code gefunden

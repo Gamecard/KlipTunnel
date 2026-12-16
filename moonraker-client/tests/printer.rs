@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use common::{config, lan, Client};
 use core_types::{Axis, ConsoleKind, KlippyState, MoonrakerConfig, MoonrakerEvent, PrintState, PrinterCommand as C, TEMP_PRESETS};
 use mock::{Mock, Options};
-use moonraker_client::{emergency_stop, run_mjpeg, MoonrakerError};
+use moonraker_client::{emergency_stop, run_mjpeg, run_mjpeg_limited, MoonrakerError};
 use tokio::{sync::watch, time::timeout};
 
 /// Schneller Drucker mit kleinem Kamerabild
@@ -413,6 +413,26 @@ async fn webcam_of_the_simulator() {
         drop(rx);
         assert_eq!(timeout(Duration::from_secs(5), run).await.expect("endet").unwrap(), Ok(()));
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn webcam_fps_limit_throttles_frames() {
+    let mock = Mock::local(Options { webcam_size: (320, 180), ..quick() }).await;
+    let url = format!("http://127.0.0.1:{}/?action=stream", mock.webcam_addr.port());
+    let (tx, mut rx) = watch::channel(None);
+    let cfg = config(mock.addr);
+    // 2 Bilder/s -> nutzt automatisch Einzelbilder im 500-ms-Takt statt vollem 15-FPS-Dauerstream
+    let run = tokio::spawn(async move { run_mjpeg_limited(lan(), &cfg, &url, None, 2, tx).await });
+    timeout(Duration::from_secs(5), rx.changed()).await.expect("erstes Bild").unwrap();
+    let start = Instant::now();
+    for _ in 0..2 {
+        timeout(Duration::from_secs(5), rx.changed()).await.expect("Folgebild").unwrap();
+        let _ = rx.borrow_and_update();
+    }
+    let elapsed = start.elapsed();
+    assert!(elapsed >= Duration::from_millis(800), "zu schnell für 2 Bilder/s: {elapsed:?}");
+    drop(rx);
+    assert_eq!(timeout(Duration::from_secs(5), run).await.expect("endet").unwrap(), Ok(()));
 }
 
 /// Dauerlauf mit Sitzung, Kamera und laufenden Befehlen gegen einen schon gestarteten Simulator:

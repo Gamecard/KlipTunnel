@@ -13,12 +13,15 @@ im Projekt.
   Vorgaben für PLA, PETG und ABS/ASA, Referenzfahrt, Verfahren, Geschwindigkeit, Fluss und Lüfter
 - **NOT-AUS:** auf jeder Seite oben rechts, mit Rückfrage. Er geht über eine eigene Verbindung und wartet deshalb nicht
   auf einen laufenden Befehl.
-- **Webcam:** MJPEG-Bild, spiegelbar, mehrere Kameras
+- **Webcam:** MJPEG-Bild, Bildrate begrenzbar (1 / 2 / 5 / 15 / Max Bilder/s, spart bei niedrigen Raten per
+  Einzelbild-Abruf Datenvolumen im Mobilfunk), spiegelbar, mehrere Kameras
 - **Konsole und Makros:** G-Code senden, Ausgaben lesen, Makros mit ihren Parametern starten
 - **Dateien:** G-Code vom Handy hochladen, auf Wunsch gleich drucken, vorhandene Dateien starten
 - **Verbindung:** sucht Drucker im WLAN und durch den WireGuard-Tunnel, prüft WireGuard-Profile unabhängig per
   Handshake, importiert Profile per QR-Code, Bild, `.conf`-Datei oder Text und verbindet sich nach Netzwechsel oder
   Standby selbst neu, auch beim Wechsel zwischen WLAN und Mobilfunk
+- **Sprachen:** Deutsch und Englisch eingebaut (`translations/de.lang` und `translations/en.lang`), eigene
+  Übersetzungsdateien lassen sich direkt in der App laden
 
 Die App läuft ab Android 16 auf Geräten mit 64-Bit-ARM-Prozessor.
 
@@ -46,6 +49,18 @@ In der Konfiguration muss `AllowedIPs` diese Adresse enthalten, zum Beispiel `19
 Gerät benutzen: Zwei Geräte mit demselben Schlüssel werfen sich gegenseitig aus der Verbindung.
 
 Profile und Schlüssel liegen im privaten Speicher der App und sind vom Android-Backup ausgenommen.
+
+## Eigene Übersetzung schreiben
+
+Alle Texte der App liegen als einfache Textdateien (`schluessel = Text`) unter [`translations/de.lang`](translations/de.lang)
+und [`translations/en.lang`](translations/en.lang). Zum Erstellen einer eigenen Übersetzung:
+
+1. `translations/de.lang` oder `translations/en.lang` kopieren (oder in der App unter „Verbindung“ → „App & Sprache“ auf
+   „Vorlage kopieren“ tippen).
+2. `meta.code` und `meta.name` anpassen und die Texte rechts vom `=` übersetzen. Platzhalter wie `{0}`, `{1}` beibehalten;
+   fehlende Einträge fallen automatisch auf Englisch bzw. Deutsch zurück.
+3. Die Datei (`.lang`, `.txt`, `.ini` oder `.toml`) auf dem Handy unter „Verbindung“ → „App & Sprache“ →
+   „Sprachdatei laden“ auswählen.
 
 ## Selbst bauen
 

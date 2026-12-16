@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use core_types::{AppCommand, ConsoleKind, ConsoleLine, MacroInfo, PrinterCommand};
+use core_types::{i18n, tr, AppCommand, ConsoleKind, ConsoleLine, MacroInfo, PrinterCommand};
 use egui::{pos2, Color32, FontId, Id, Key, Ui};
 
 use crate::app::PrinterApp;
@@ -148,8 +148,13 @@ impl PrinterApp {
             });
             return;
         }
+        let l = i18n::current();
         if !self.kb.visible() {
-            theme::segments(ui, &mut self.console.view, &[(View::Console, "Konsole"), (View::Macros, "Makros")]);
+            theme::segments(
+                ui,
+                &mut self.console.view,
+                &[(View::Console, l.get("con.tab_console")), (View::Macros, l.get("con.tab_macros"))],
+            );
         }
         match self.console.view {
             View::Console => self.console_view(ui),
@@ -158,6 +163,7 @@ impl PrinterApp {
     }
 
     fn console_view(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let enabled = self.connected();
         let lines = self.snap.console.clone();
         let input_h = TOUCH + 12.0;
@@ -175,7 +181,7 @@ impl PrinterApp {
         let inner = outer.shrink2(egui::vec2(12.0, 8.0));
         theme::place(ui, inner, |ui| {
             if self.console.rows.is_empty() {
-                theme::empty(ui, "Noch keine Ausgabe");
+                theme::empty(ui, l.get("con.empty"));
                 return;
             }
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -198,14 +204,14 @@ impl PrinterApp {
         // Schwebende Tasten über der Ausgabe
         if !self.console.rows.is_empty() && !compact {
             let rect = egui::Rect::from_min_size(pos2(outer.right() - 8.0 - TOUCH, outer.top() + 8.0), egui::vec2(TOUCH, TOUCH));
-            if theme::place(ui, rect, |ui| ui.add(Btn::icon_only(Icon::Trash, "Konsole leeren")).clicked()) {
+            if theme::place(ui, rect, |ui| ui.add(Btn::icon_only(Icon::Trash, l.get("con.clear_a11y"))).clicked()) {
                 self.bridge.send(AppCommand::ClearConsole);
             }
         }
         if !self.console.rows.is_empty() && !self.console.at_end {
-            let w = 118.0;
+            let w = 128.0;
             let rect = egui::Rect::from_min_size(outer.right_bottom() - egui::vec2(w + 8.0, TOUCH + 8.0), egui::vec2(w, TOUCH));
-            if theme::place(ui, rect, |ui| ui.add(Btn::new("Zum Ende").icon(Icon::Down).primary().width(w)).clicked()) {
+            if theme::place(ui, rect, |ui| ui.add(Btn::new(l.get("con.to_bottom")).icon(Icon::Down).primary().width(w)).clicked()) {
                 self.console.jump = true;
                 ui.ctx().request_repaint();
             }
@@ -226,12 +232,12 @@ impl PrinterApp {
         ui.add_enabled_ui(enabled, |ui| {
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 3.0 * (TOUCH + GAP)).max(60.0);
-                let hint = if enabled { "G-Code eingeben" } else { "Nicht verbunden" };
+                let hint = if enabled { l.get("con.input_hint") } else { l.get("con.disconnected_hint") };
                 let resp =
                     self.kb.field(ui, Field::new("konsole-eingabe", "", &mut self.console.input, FieldKind::Gcode).hint(hint).width(w));
                 let has = !self.console.history.is_empty();
-                let up = ui.add_enabled(has, Btn::icon_only(Icon::Up, "Verlauf zurück")).clicked();
-                let down = ui.add_enabled(self.console.browse.is_some(), Btn::icon_only(Icon::Down, "Verlauf vor")).clicked();
+                let up = ui.add_enabled(has, Btn::icon_only(Icon::Up, l.get("con.history_prev_a11y"))).clicked();
+                let down = ui.add_enabled(self.console.browse.is_some(), Btn::icon_only(Icon::Down, l.get("con.history_next_a11y"))).clicked();
                 if up {
                     self.console.older();
                 }
@@ -249,7 +255,7 @@ impl PrinterApp {
                 }
                 let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 let ok = !self.console.input.trim().is_empty();
-                let tapped = ui.add_enabled(ok, Btn::icon_only(Icon::Send, "Senden").primary()).clicked();
+                let tapped = ui.add_enabled(ok, Btn::icon_only(Icon::Send, l.get("con.send_a11y")).primary()).clicked();
                 if (enter || tapped) && ok {
                     let text = std::mem::take(&mut self.console.input).trim().to_owned();
                     self.console.remember(&text);
@@ -265,19 +271,20 @@ impl PrinterApp {
     }
 
     fn macro_view(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let macros = self.snap.macros.clone();
         let ready = self.ready();
         ui.horizontal(|ui| {
             let w = (ui.available_width() - TOUCH - GAP).max(40.0);
-            self.kb.field(ui, Field::new("makro-suche", "", &mut self.console.filter, FieldKind::Text).hint("Makro suchen").width(w));
-            if ui.add_enabled(self.connected(), Btn::icon_only(Icon::Refresh, "Makros neu laden")).clicked() {
+            self.kb.field(ui, Field::new("makro-suche", "", &mut self.console.filter, FieldKind::Text).hint(l.get("con.macro_search_hint")).width(w));
+            if ui.add_enabled(self.connected(), Btn::icon_only(Icon::Refresh, l.get("con.macro_refresh_a11y"))).clicked() {
                 self.bridge.printer(PrinterCommand::RefreshMacros);
             }
         });
         let needle = self.console.filter.trim().to_lowercase();
         let found: Vec<&MacroInfo> = macros.iter().filter(|m| needle.is_empty() || m.name.to_lowercase().contains(&needle)).collect();
         if found.is_empty() {
-            theme::empty(ui, if macros.is_empty() { "Keine Makros vorhanden" } else { "Kein Makro gefunden" });
+            theme::empty(ui, if macros.is_empty() { l.get("con.no_macros") } else { l.get("con.no_macro_found") });
             return;
         }
         let mut chosen: Option<MacroInfo> = None;
@@ -297,7 +304,7 @@ impl PrinterApp {
                     let mut btn = Btn::new(&m.name).width(w).height(h).size(size).rows(2);
                     if !m.params.is_empty() {
                         let n = m.params.len();
-                        btn = btn.sub(if n == 1 { "1 Parameter".to_owned() } else { format!("{n} Parameter") });
+                        btn = btn.sub(if n == 1 { l.get("con.one_param").to_owned() } else { tr!("con.many_params", n) });
                     }
                     if ui.add_enabled(ready, btn).clicked() {
                         chosen = Some((*m).clone());
@@ -312,9 +319,9 @@ impl PrinterApp {
             } else if self.job_active() {
                 self.confirm_danger(
                     ui.ctx(),
-                    &format!("{} ausführen?", m.name),
-                    "Ein Druckauftrag ist aktiv. Das Makro greift in den laufenden Druck ein.".to_owned(),
-                    "Ausführen",
+                    &tr!("con.run_macro_title", m.name),
+                    l.get("con.run_macro_body").to_owned(),
+                    l.get("con.run_btn"),
                     Guard::Ready,
                     vec![AppCommand::Printer(command)],
                 );

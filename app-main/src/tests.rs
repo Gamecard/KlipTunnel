@@ -367,3 +367,38 @@ async fn autoconnect_wireguard_falls_back_to_home_lan_and_switches_mode_on_impor
     assert_eq!(snap.settings.host, "127.0.0.1");
     assert_eq!(snap.settings.mode, ConnectionMode::WireGuard);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn custom_language_import_and_persistence() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut app = App::start_in(tempfile::tempdir().unwrap());
+        // Leere Datei wird mit Fehlermeldung abgewiesen
+        app.send(AppCommand::ImportLanguageText { name: "leer".into(), text: "# nichts\n".into() });
+        app.until("Fehler gemeldet", |s| !s.notices.is_empty() && s.custom_lang.is_none()).await;
+    }
+
+    let path = dir.path().to_path_buf();
+    let mut app = App::start_in(dir);
+    app.send(AppCommand::ImportLanguageText {
+        name: "es".into(),
+        text: "meta.name = Español\nheader.estop = PARADA\ntab.files = Archivos\n".into(),
+    });
+    let snap = app
+        .until("Sprache geladen", |s| s.settings.language == LANG_CUSTOM && s.custom_lang.is_some())
+        .await;
+    assert_eq!(snap.custom_lang.as_ref().unwrap().name(), "Español");
+    assert_eq!(snap.custom_lang.as_ref().unwrap().get("header.estop"), "PARADA");
+
+    // Gespeicherte Dateien direkt über SettingsStore + TranslationStore prüfen
+    assert_eq!(wg_config::SettingsStore::new(&path).load().language, LANG_CUSTOM);
+    assert_eq!(wg_config::TranslationStore::new(&path).load().unwrap().name, "Español");
+
+    // Entfernen setzt Sprache sauber zurück
+    app.send(AppCommand::RemoveCustomLanguage);
+    let snap = app.until("Sprache entfernt", |s| s.custom_lang.is_none() && s.settings.language == LANG_DE).await;
+    assert_eq!(snap.settings.language, LANG_DE);
+    assert!(wg_config::TranslationStore::new(&path).load().is_none());
+    // Globale Sprache für nachfolgende/parallele Tests auf Deutsch belassen
+    i18n::set_global(i18n::Lang::german().clone());
+}

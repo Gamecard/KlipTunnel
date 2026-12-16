@@ -15,7 +15,7 @@ use jni::{
     Env, JValue, JavaVM,
 };
 use printer_ui::PrinterApp;
-use wg_config::{CameraScanner, PickedConf, PickedGcode};
+use wg_config::{CameraScanner, PickedConf, PickedGcode, PickedLang};
 
 use crate::{
     engine,
@@ -460,5 +460,27 @@ impl Platform for Android {
 
     fn pick_gcode(&self, done: Box<dyn FnOnce(PickResult<PickedGcode>) + Send>) {
         wg_config::pick_gcode_file(done);
+    }
+
+    fn pick_lang(&self, done: Box<dyn FnOnce(PickResult<PickedLang>) + Send>) {
+        wg_config::pick_lang_file(done);
+    }
+
+    fn system_language(&self) -> Option<String> {
+        self.with_activity("Sprache", |env, _| {
+            let locale = env
+                .call_static_method(jni_str!("java/util/Locale"), jni_str!("getDefault"), jni_sig!("()Ljava/util/Locale;"), &[])?
+                .l()?;
+            if locale.is_null() {
+                return Ok(None);
+            }
+            let lang = env.call_method(&locale, jni_str!("getLanguage"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+            if lang.is_null() {
+                return Ok(None);
+            }
+            let lang = env.cast_local::<JString>(lang)?;
+            Ok(Some(lang.try_to_string(env)?))
+        })
+        .flatten()
     }
 }

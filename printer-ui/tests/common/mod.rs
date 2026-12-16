@@ -191,8 +191,20 @@ pub fn snapshot() -> AppSnapshot {
         files: Arc::new(files()),
         macros: Arc::new(macros()),
         webcams: Arc::new(vec![
-            WebcamInfo { name: "Druckraum".into(), stream_url: "/webcam/?action=stream".into(), flip_h: false, flip_v: false },
-            WebcamInfo { name: "Düse".into(), stream_url: "/webcam2/?action=stream".into(), flip_h: true, flip_v: true },
+            WebcamInfo {
+                name: "Druckraum".into(),
+                stream_url: "/webcam/?action=stream".into(),
+                snapshot_url: "/webcam/?action=snapshot".into(),
+                flip_h: false,
+                flip_v: false,
+            },
+            WebcamInfo {
+                name: "Düse".into(),
+                stream_url: "/webcam2/?action=stream".into(),
+                snapshot_url: String::new(),
+                flip_h: true,
+                flip_v: true,
+            },
         ]),
         console: Arc::new(console()),
         profiles: Arc::new(profiles()),

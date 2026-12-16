@@ -841,9 +841,12 @@ fn parse_webcams(result: &Value) -> Vec<WebcamInfo> {
         .filter_map(|w| {
             let text = |key: &str| w.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
             let flag = |key: &str| w.get(key).and_then(Value::as_bool).unwrap_or(false);
+            let stream = text("stream_url");
+            let snapshot = text("snapshot_url");
             Some(WebcamInfo {
                 name: text("name").unwrap_or("Kamera").to_owned(),
-                stream_url: text("stream_url").or_else(|| text("snapshot_url"))?.to_owned(),
+                stream_url: stream.or(snapshot)?.to_owned(),
+                snapshot_url: snapshot.unwrap_or_default().to_owned(),
                 flip_h: flag("flip_horizontal"),
                 flip_v: flag("flip_vertical"),
             })

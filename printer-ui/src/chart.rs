@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use core_types::PrinterTelemetry;
+use core_types::{i18n, PrinterTelemetry};
 use egui::epaint::{Mesh, Vertex};
 use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo};
 
@@ -60,8 +60,9 @@ impl TempHistory {
 }
 
 pub fn show(ui: &mut Ui, history: &TempHistory, now: f64, height: f32) {
+    let l = i18n::current();
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Temperaturverlauf"));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, l.get("chart.a11y")));
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -94,8 +95,8 @@ pub fn show(ui: &mut Ui, history: &TempHistory, now: f64, height: f32) {
         v += step;
     }
     let below = plot.bottom() + 4.0;
-    theme::text_at(ui, pos2(plot.left(), below), Align2::LEFT_TOP, "vor 5 min", 11.0, theme::WEAK);
-    theme::text_at(ui, pos2(plot.right(), below), Align2::RIGHT_TOP, "jetzt", 11.0, theme::WEAK);
+    theme::text_at(ui, pos2(plot.left(), below), Align2::LEFT_TOP, l.get("chart.5min_ago"), 11.0, theme::WEAK);
+    theme::text_at(ui, pos2(plot.right(), below), Align2::RIGHT_TOP, l.get("chart.now"), 11.0, theme::WEAK);
 
     let painter = p.with_clip_rect(plot.shrink(1.0));
     for (is_bed, color) in [(true, theme::BED), (false, theme::EXTRUDER)] {

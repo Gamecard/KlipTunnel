@@ -2,7 +2,7 @@
 
 use std::any::Any;
 
-use wg_config::{PickedConf, PickedGcode};
+use wg_config::{PickedConf, PickedGcode, PickedLang};
 
 pub type Camera = Box<dyn Any + Send>;
 pub type PickResult<T> = Result<Option<T>, String>;
@@ -35,7 +35,14 @@ pub trait Platform: Send + Sync + 'static {
     fn lan_hosts(&self) -> Vec<std::net::Ipv4Addr> {
         crate::netinfo::lan_hosts(&crate::netinfo::interfaces())
     }
+    /// Systemsprache des Geräts (ISO-639-Code wie `"de"` oder `"en"`), falls ermittelbar.
+    fn system_language(&self) -> Option<String> {
+        None
+    }
     fn pick_image(&self, done: Box<dyn FnOnce(PickResult<Vec<u8>>) + Send>);
     fn pick_conf(&self, done: Box<dyn FnOnce(PickResult<PickedConf>) + Send>);
     fn pick_gcode(&self, done: Box<dyn FnOnce(PickResult<PickedGcode>) + Send>);
+    fn pick_lang(&self, done: Box<dyn FnOnce(PickResult<PickedLang>) + Send>) {
+        done(Ok(None));
+    }
 }

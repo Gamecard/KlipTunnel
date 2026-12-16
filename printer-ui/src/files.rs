@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use core_types::{AppCommand, GcodeFile, PrinterCommand};
+use core_types::{i18n, tr, AppCommand, GcodeFile, PrinterCommand};
 use egui::{pos2, vec2, Align, Sense, Ui, WidgetInfo, Role};
 
 use crate::app::PrinterApp;
@@ -45,13 +45,14 @@ impl State {
 
 impl PrinterApp {
     pub(crate) fn files(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let connected = self.connected();
         let typing = self.kb.visible();
         ui.add_space(8.0);
 
         let sort_buttons = |ui: &mut Ui, me: &mut Self, w: f32| {
-            for (s, text) in [(Sort::Date, "Neueste"), (Sort::Name, "Name")] {
-                if ui.add(Btn::new(text).width(w).selected(me.files.sort == s).label(format!("Sortieren: {text}"))).clicked() {
+            for (s, text) in [(Sort::Date, l.get("files.sort_newest")), (Sort::Name, l.get("files.sort_name"))] {
+                if ui.add(Btn::new(text).width(w).selected(me.files.sort == s).label(tr!("files.sort_a11y", text))).clicked() {
                     me.files.sort = s;
                 }
             }
@@ -62,11 +63,11 @@ impl PrinterApp {
             if wide {
                 w -= 2.0 * (92.0 + GAP);
             }
-            self.kb.field(ui, Field::new("datei-suche", "", &mut self.files.filter, FieldKind::Text).hint("Datei suchen").width(w.max(40.0)));
+            self.kb.field(ui, Field::new("datei-suche", "", &mut self.files.filter, FieldKind::Text).hint(l.get("files.search_hint")).width(w.max(40.0)));
             if wide {
                 sort_buttons(ui, self, 92.0);
             }
-            if ui.add_enabled(connected, Btn::icon_only(Icon::Refresh, "Dateien aktualisieren")).clicked() {
+            if ui.add_enabled(connected, Btn::icon_only(Icon::Refresh, l.get("files.refresh_a11y"))).clicked() {
                 self.bridge.printer(PrinterCommand::RefreshFiles);
             }
         });
@@ -82,9 +83,9 @@ impl PrinterApp {
         self.files.refresh(&files);
         if self.files.order.is_empty() {
             let text = match (files.is_empty(), connected) {
-                (false, _) => "Keine Datei gefunden",
-                (true, true) => "Keine G-Code-Dateien auf dem Drucker",
-                (true, false) => "Nicht verbunden",
+                (false, _) => l.get("files.none_found"),
+                (true, true) => l.get("files.none_on_printer"),
+                (true, false) => l.get("files.disconnected"),
             };
             theme::empty(ui, text);
             return;
@@ -105,15 +106,21 @@ impl PrinterApp {
     }
 
     fn upload_bar(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         if let Some(u) = self.snap.upload.clone() {
             theme::card(ui, "", |ui| {
                 let f = if u.total > 0 { u.sent as f64 / u.total as f64 } else { 0.0 };
-                let text = format!("Lade hoch: {}", u.file_name);
+                let text = tr!("files.uploading", u.file_name);
                 let w = ui.available_width();
                 let g = theme::layout(ui, &text, 15.0, theme::TEXT, w, 2, Align::Min);
                 ui.label(g);
                 theme::progress(ui, f as f32, theme::ACCENT);
-                let detail = format!("{} von {} · {} %", fmt::bytes(u.sent), fmt::bytes(u.total), fmt::num(f.min(1.0) * 100.0, 0));
+                let detail = tr!(
+                    "files.upload_progress",
+                    fmt::bytes(u.sent),
+                    fmt::bytes(u.total),
+                    fmt::num(f.min(1.0) * 100.0, 0)
+                );
                 ui.label(theme::small(detail));
             });
             return;
@@ -122,15 +129,15 @@ impl PrinterApp {
         let can_print = self.ready() && !self.job_active();
         theme::row(ui, 2, |ui, i, w| {
             if i == 0 {
-                if ui.add_enabled(connected, Btn::new("Hochladen").icon(Icon::Upload).width(w).height(50.0)).clicked() {
+                if ui.add_enabled(connected, Btn::new(l.get("files.upload_btn")).icon(Icon::Upload).width(w).height(50.0)).clicked() {
                     self.bridge.send(AppCommand::PickGcodeUpload { start_print: false });
                 }
-            } else if ui.add_enabled(can_print, Btn::new("Hochladen und drucken").rows(2).width(w).height(50.0)).clicked() {
+            } else if ui.add_enabled(can_print, Btn::new(l.get("files.upload_print_btn")).rows(2).width(w).height(50.0)).clicked() {
                 self.confirm(
                     ui.ctx(),
-                    "Hochladen und drucken?",
-                    "Nach dem Hochladen startet der Druck ohne weitere Rückfrage. Ist das Druckbett frei?".to_owned(),
-                    "Datei wählen",
+                    l.get("files.upload_print_title"),
+                    l.get("files.upload_print_body").to_owned(),
+                    l.get("files.choose_file_btn"),
                     Guard::Idle,
                     vec![AppCommand::PickGcodeUpload { start_print: true }],
                 );
@@ -142,7 +149,7 @@ impl PrinterApp {
 fn file_row(ui: &mut Ui, f: &GcodeFile, h: f32, enabled: bool) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), sense);
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("Datei {}", f.path)));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tr!("files.row_a11y", f.path)));
     let fill = if resp.is_pointer_button_down_on() {
         theme::BUTTON
     } else if resp.hovered() && enabled {

@@ -27,11 +27,12 @@ pub enum QrError {
 
 impl fmt::Display for QrError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let l = core_types::i18n::current();
         f.write_str(match self {
-            Self::UnsupportedFormat => "Bildformat nicht unterstützt (nur PNG und JPEG)",
-            Self::TooLarge => "Das Bild ist zu groß",
-            Self::Damaged => "Das Bild ist beschädigt oder unvollständig",
-            Self::NotFound => "Im Bild wurde kein lesbarer QR-Code gefunden",
+            Self::UnsupportedFormat => l.get("qr.unsupported"),
+            Self::TooLarge => l.get("qr.too_large"),
+            Self::Damaged => l.get("qr.damaged"),
+            Self::NotFound => l.get("qr.not_found"),
         })
     }
 }

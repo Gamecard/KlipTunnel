@@ -1,7 +1,8 @@
 //! Reiter „Verbindung“: Druckeradresse, Zugangsweg, WireGuard-Profile.
 
 use core_types::{
-    AppCommand, ConnectionMode, Discovery, FoundPrinter, LinkState, Settings, TunnelState, WgCheckState, WgProfileSummary,
+    i18n, tr, AppCommand, ConnectionMode, Discovery, FoundPrinter, LinkState, Settings, TunnelState, WgCheckState, WgProfileSummary,
+    APP_VERSION, LANG_CUSTOM, LANG_DE, LANG_EN,
 };
 use egui::{vec2, Align, Id, RichText, Sense, Ui, WidgetInfo, Role};
 
@@ -93,19 +94,19 @@ impl State {
         };
         let port = match port {
             Some(p) => p,
-            None => fmt::parse_port(&self.form.port).ok_or("Der Port muss zwischen 1 und 65535 liegen (üblich ist 7125).")?,
+            None => fmt::parse_port(&self.form.port).ok_or_else(|| tr!("conn.err_port"))?,
         };
         let webcam_url = fmt::validate_webcam_url(&self.form.webcam_url)?;
         let api_key = self.form.api_key.trim().to_owned();
         if api_key.contains(|c: char| c.is_whitespace() || c.is_control() || !c.is_ascii()) {
-            return Err("Der API-Schlüssel enthält unzulässige Zeichen.".to_owned());
+            return Err(tr!("conn.err_api_key"));
         }
         let mut wg_profile = current.wg_profile.clone();
         if self.form.mode == ConnectionMode::WireGuard && wg_profile.is_empty() {
             if profiles.len() == 1 {
                 wg_profile = profiles[0].name.clone();
             } else {
-                return Err("Für den Tunnel bitte unten zuerst ein WireGuard-Profil anlegen und auswählen.".to_owned());
+                return Err(tr!("conn.err_no_wg_profile"));
             }
         }
         Ok(Settings { mode: self.form.mode, host, port, webcam_url, api_key, wg_profile, ..current.clone() })
@@ -125,6 +126,7 @@ impl PrinterApp {
                 ui.columns(2, |c| {
                     self.link_card(&mut c[0]);
                     self.target_card(&mut c[0]);
+                    self.app_card(&mut c[0]);
                     self.tunnel_card(&mut c[1]);
                     self.profiles_card(&mut c[1]);
                     self.printer_card(&mut c[1]);
@@ -135,18 +137,20 @@ impl PrinterApp {
                 self.tunnel_card(ui);
                 self.profiles_card(ui);
                 self.printer_card(ui);
+                self.app_card(ui);
             }
             ui.add_space(8.0);
         });
     }
 
     fn link_card(&mut self, ui: &mut Ui) {
-        theme::card(ui, "Verbindung", |ui| {
+        let l = i18n::current();
+        theme::card(ui, l.get("conn.card_title"), |ui| {
             let (text, color, bg) = match &self.snap.link {
-                LinkState::Disconnected => ("Getrennt".to_owned(), theme::WEAK, theme::SURFACE),
-                LinkState::Connecting => ("Verbindung wird aufgebaut …".to_owned(), theme::WARN, theme::WARN_BG),
-                LinkState::Connected => ("Verbunden".to_owned(), theme::OK, theme::OK_BG),
-                LinkState::Retrying { attempt, .. } => (format!("Unterbrochen, Versuch {attempt} läuft"), theme::WARN, theme::WARN_BG),
+                LinkState::Disconnected => (l.get("conn.state_disconnected").to_owned(), theme::WEAK, theme::SURFACE),
+                LinkState::Connecting => (l.get("conn.state_connecting").to_owned(), theme::WARN, theme::WARN_BG),
+                LinkState::Connected => (l.get("conn.state_connected").to_owned(), theme::OK, theme::OK_BG),
+                LinkState::Retrying { attempt, .. } => (tr!("conn.state_retrying", attempt), theme::WARN, theme::WARN_BG),
             };
             let show_wg = self.conn.form.mode == ConnectionMode::WireGuard
                 || self.snap.settings.mode == ConnectionMode::WireGuard
@@ -156,12 +160,12 @@ impl PrinterApp {
                 if show_wg {
                     let (wt, wc, wbg) = match &self.snap.tunnel.state {
                         TunnelState::Down if self.snap.settings.mode == ConnectionMode::WireGuard && self.connected() => {
-                            ("Direkt im Heim-WLAN", theme::OK, theme::OK_BG)
+                            (l.get("conn.wg_direct_home"), theme::OK, theme::OK_BG)
                         }
-                        TunnelState::Down => ("WireGuard: Aus", theme::WEAK, theme::SURFACE),
-                        TunnelState::Handshaking => ("WireGuard: Handshake …", theme::WARN, theme::WARN_BG),
-                        TunnelState::Up => ("WireGuard: Aktiv", theme::OK, theme::OK_BG),
-                        TunnelState::Failed(_) => ("WireGuard: Fehler", theme::DANGER_TEXT, theme::DANGER_BG),
+                        TunnelState::Down => (l.get("conn.wg_off"), theme::WEAK, theme::SURFACE),
+                        TunnelState::Handshaking => (l.get("conn.wg_handshaking"), theme::WARN, theme::WARN_BG),
+                        TunnelState::Up => (l.get("conn.wg_active"), theme::OK, theme::OK_BG),
+                        TunnelState::Failed(_) => (l.get("conn.wg_error"), theme::DANGER_TEXT, theme::DANGER_BG),
                     };
                     theme::pill(ui, wt, wc, wbg);
                 }
@@ -171,9 +175,9 @@ impl PrinterApp {
             } else if self.snap.tunnel.state == TunnelState::Up {
                 let t = &self.snap.tunnel;
                 let info = if t.profile.is_empty() {
-                    format!("Tunnel aktiv · {} ↓ / {} ↑", fmt::bytes(t.rx_bytes), fmt::bytes(t.tx_bytes))
+                    tr!("conn.tunnel_stats", fmt::bytes(t.rx_bytes), fmt::bytes(t.tx_bytes))
                 } else {
-                    format!("Tunnel „{}“ aktiv · {} ↓ / {} ↑", t.profile, fmt::bytes(t.rx_bytes), fmt::bytes(t.tx_bytes))
+                    tr!("conn.tunnel_named_stats", t.profile, fmt::bytes(t.rx_bytes), fmt::bytes(t.tx_bytes))
                 };
                 ui.label(theme::small(info).color(theme::OK));
             }
@@ -183,9 +187,9 @@ impl PrinterApp {
             let searching = self.snap.discovery == Discovery::Searching;
             if searching {
                 let progress = match (&self.snap.tunnel.state, via_wg) {
-                    (TunnelState::Handshaking, true) => "WireGuard-Tunnel wird aufgebaut …",
-                    (TunnelState::Up, true) => "Tunnel steht – suche Drucker im Heimnetz …",
-                    _ => "Suche nach Drucker …",
+                    (TunnelState::Handshaking, true) => l.get("conn.search_wg_building"),
+                    (TunnelState::Up, true) => l.get("conn.search_wg_scanning"),
+                    _ => l.get("conn.search_scanning"),
                 };
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(18.0));
@@ -193,19 +197,19 @@ impl PrinterApp {
                 });
             } else if !has_host {
                 let sub = if self.snap.tunnel.state == TunnelState::Up {
-                    "WireGuard-Tunnel steht – Drucker suchen oder unten IP eintragen."
+                    l.get("conn.no_host_wg_up")
                 } else if via_wg {
-                    "Noch kein Drucker eingetragen – „Verbinden“ baut WireGuard auf und sucht den Drucker."
+                    l.get("conn.no_host_wg")
                 } else {
-                    "Noch kein Drucker eingetragen – „Verbinden“ sucht automatisch."
+                    l.get("conn.no_host_lan")
                 };
                 ui.label(RichText::new(sub).color(theme::WEAK));
             } else {
                 let effective_host = if !s.host.trim().is_empty() { &s.host } else { self.conn.form.host.trim() };
                 let via = match self.conn.form.mode {
-                    ConnectionMode::Lan => "direkt im LAN".to_owned(),
-                    ConnectionMode::WireGuard if s.wg_profile.is_empty() => "über WireGuard".to_owned(),
-                    ConnectionMode::WireGuard => format!("über WireGuard-Profil „{}“", s.wg_profile),
+                    ConnectionMode::Lan => l.get("conn.via_lan").to_owned(),
+                    ConnectionMode::WireGuard if s.wg_profile.is_empty() => l.get("conn.via_wg").to_owned(),
+                    ConnectionMode::WireGuard => tr!("conn.via_wg_profile", s.wg_profile),
                 };
                 ui.label(RichText::new(format!("{}, {via}", fmt::host_label(effective_host, s.port))).color(theme::WEAK));
             }
@@ -220,14 +224,14 @@ impl PrinterApp {
             }
             let w = ui.available_width();
             if self.snap.link == LinkState::Disconnected {
-                let label = if searching { "Suche Drucker …" } else { "Verbinden" };
+                let label = if searching { l.get("conn.btn_searching") } else { l.get("conn.btn_connect") };
                 let standby_active = !has_host && self.snap.tunnel.state != TunnelState::Down;
                 let mut connect_clicked = false;
                 let mut disconnect_clicked = false;
                 if standby_active {
                     theme::row(ui, 2, |ui, i, bw| {
                         if i == 0 {
-                            disconnect_clicked = ui.add(Btn::new("Tunnel trennen").width(bw).height(50.0)).clicked();
+                            disconnect_clicked = ui.add(Btn::new(l.get("conn.btn_disconnect_tunnel")).width(bw).height(50.0)).clicked();
                         } else {
                             connect_clicked =
                                 ui.add_enabled(!searching, Btn::new(label).primary().width(bw).height(50.0)).clicked();
@@ -256,9 +260,9 @@ impl PrinterApp {
                 let mut reconnect = false;
                 theme::row(ui, 2, |ui, i, bw| {
                     if i == 0 {
-                        disconnect = ui.add(Btn::new("Trennen").width(bw).height(50.0)).clicked();
+                        disconnect = ui.add(Btn::new(l.get("conn.btn_disconnect")).width(bw).height(50.0)).clicked();
                     } else {
-                        reconnect = ui.add(Btn::new("Neu verbinden").primary().width(bw).height(50.0)).clicked();
+                        reconnect = ui.add(Btn::new(l.get("conn.btn_reconnect")).primary().width(bw).height(50.0)).clicked();
                     }
                 });
                 if disconnect {
@@ -275,7 +279,7 @@ impl PrinterApp {
                         }
                     }
                 }
-            } else if ui.add(Btn::new("Trennen").width(w).height(50.0)).clicked() {
+            } else if ui.add(Btn::new(l.get("conn.btn_disconnect")).width(w).height(50.0)).clicked() {
                 self.bridge.send(AppCommand::Disconnect);
             }
         });
@@ -301,10 +305,11 @@ impl PrinterApp {
     }
 
     fn target_card(&mut self, ui: &mut Ui) {
-        theme::card(ui, "Drucker", |ui| {
+        let l = i18n::current();
+        theme::card(ui, l.get("conn.printer_card"), |ui| {
             let before = self.conn.form.clone();
-            ui.label(theme::small("Zugangsweg"));
-            let modes = [(ConnectionMode::Lan, "Direkt (LAN)"), (ConnectionMode::WireGuard, "WireGuard (App-Tunnel)")];
+            ui.label(theme::small(l.get("conn.access_mode")));
+            let modes = [(ConnectionMode::Lan, l.get("conn.mode_lan")), (ConnectionMode::WireGuard, l.get("conn.mode_wg"))];
             theme::row(ui, 2, |ui, i, w| {
                 let (mode, text) = modes[i];
                 if ui.add(Btn::new(text).width(w).height(52.0).rows(2).selected(self.conn.form.mode == mode)).clicked() {
@@ -317,20 +322,26 @@ impl PrinterApp {
                 let port_w = 92.0;
                 let w = (ui.available_width() - port_w - GAP).max(40.0);
                 theme::column(ui, vec2(w, 0.0), |ui| {
-                    self.kb.field(ui, Field::new("drucker-host", "IP-Adresse oder Name", &mut f.host, FieldKind::Host).hint("IP-Adresse eingeben"));
+                    self.kb.field(
+                        ui,
+                        Field::new("drucker-host", l.get("conn.host_label"), &mut f.host, FieldKind::Host)
+                            .hint(l.get("conn.host_hint")),
+                    );
                 });
                 theme::column(ui, vec2(port_w, 0.0), |ui| {
-                    self.kb.field(ui, Field::new("drucker-port", "Port", &mut f.port, FieldKind::Integer).hint("7125"));
+                    self.kb.field(ui, Field::new("drucker-port", l.get("conn.port_label"), &mut f.port, FieldKind::Integer).hint("7125"));
                 });
             });
             let f = &mut self.conn.form;
             self.kb.field(
                 ui,
-                Field::new("webcam-url", "Webcam-URL", &mut f.webcam_url, FieldKind::Url).hint("/webcam/?action=stream"),
+                Field::new("webcam-url", l.get("conn.webcam_label"), &mut f.webcam_url, FieldKind::Url).hint("/webcam/?action=stream"),
             );
             self.kb.field(
                 ui,
-                Field::new("api-schluessel", "API-Schlüssel (meist nicht nötig)", &mut f.api_key, FieldKind::Text).password().hint("leer = keiner"),
+                Field::new("api-schluessel", l.get("conn.api_key_label"), &mut f.api_key, FieldKind::Text)
+                    .password()
+                    .hint(l.get("conn.api_key_hint")),
             );
             if self.conn.form != before {
                 self.conn.error = None;
@@ -343,16 +354,16 @@ impl PrinterApp {
                 }
             }
             if self.conn.error.is_none() && dirty {
-                ui.label(theme::small("Änderungen sind noch nicht gespeichert."));
+                ui.label(theme::small(l.get("conn.unsaved_changes")));
             }
             theme::row(ui, 2, |ui, i, w| {
                 if i == 0 {
-                    if ui.add_enabled(dirty, Btn::new("Verwerfen").width(w).height(50.0)).clicked() {
+                    if ui.add_enabled(dirty, Btn::new(l.get("conn.btn_discard")).width(w).height(50.0)).clicked() {
                         self.conn.form = self.conn.base.clone();
                         self.conn.error = None;
                         self.kb.close(ui.ctx());
                     }
-                } else if ui.add_enabled(dirty, Btn::new("Speichern").primary().width(w).height(50.0)).clicked()
+                } else if ui.add_enabled(dirty, Btn::new(l.get("conn.btn_save")).primary().width(w).height(50.0)).clicked()
                     && self.save_form(ui)
                 {
                     self.kb.close(ui.ctx());
@@ -363,16 +374,17 @@ impl PrinterApp {
 
     /// Suche im WLAN oder durch den WireGuard-Tunnel: Knopf, Verlauf und Treffer zum Antippen.
     fn find_printers(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let searching = self.snap.discovery == Discovery::Searching;
         let via_wg = self.conn.form.mode == ConnectionMode::WireGuard;
         let has_host = !self.conn.form.host.trim().is_empty();
         let w = ui.available_width();
         let text = if searching {
-            "Suche läuft …"
+            l.get("conn.find_running")
         } else if via_wg {
-            "Drucker über WireGuard suchen"
+            l.get("conn.find_wg")
         } else {
-            "Drucker im WLAN suchen"
+            l.get("conn.find_lan")
         };
         let mut btn = Btn::new(text).width(w).height(50.0);
         if !has_host && !searching {
@@ -388,6 +400,7 @@ impl PrinterApp {
     }
 
     fn discovery_results(&mut self, ui: &mut Ui, via_wg: bool) {
+        let l = i18n::current();
         let discovery = self.snap.discovery.clone();
         let w = ui.available_width();
         match discovery {
@@ -395,16 +408,16 @@ impl PrinterApp {
             Discovery::Failed(e) => theme::hint(ui, &e, theme::WARN),
             Discovery::Finished(found) if found.is_empty() => {
                 let msg = if via_wg && self.snap.tunnel.state == TunnelState::Up {
-                    "WireGuard-Tunnel steht, aber kein Drucker antwortet im Heimnetz. Ist der Drucker eingeschaltet? Unten kann die IP auch manuell eingetragen werden."
+                    l.get("conn.find_none_wg_up")
                 } else if via_wg {
-                    "Kein Drucker über WireGuard gefunden. Läuft der Drucker im Heimnetz und erlaubt das WireGuard-Profil den Zugriff?"
+                    l.get("conn.find_none_wg")
                 } else {
-                    "Kein Drucker gefunden. Ist er eingeschaltet und im selben WLAN wie dieses Gerät?"
+                    l.get("conn.find_none_lan")
                 };
                 theme::hint(ui, msg, theme::WARN);
             }
             Discovery::Finished(found) => {
-                ui.label(theme::small("Gefunden – zum Übernehmen antippen"));
+                ui.label(theme::small(l.get("conn.found_tap_hint")));
                 for printer in found.iter() {
                     if found_row(ui, printer, w) {
                         self.kb.close(ui.ctx());
@@ -425,13 +438,14 @@ impl PrinterApp {
     }
 
     fn tunnel_card(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let t = self.snap.tunnel.clone();
-        theme::card(ui, "Tunnel-Status", |ui| {
+        theme::card(ui, l.get("conn.tunnel_card"), |ui| {
             let (text, color, bg) = match &t.state {
-                TunnelState::Down => ("Aus", theme::WEAK, theme::SURFACE),
-                TunnelState::Handshaking => ("Handshake läuft …", theme::WARN, theme::WARN_BG),
-                TunnelState::Up => ("Aktiv", theme::OK, theme::OK_BG),
-                TunnelState::Failed(_) => ("Fehler", theme::DANGER_TEXT, theme::DANGER_BG),
+                TunnelState::Down => (l.get("conn.tunnel_off"), theme::WEAK, theme::SURFACE),
+                TunnelState::Handshaking => (l.get("conn.tunnel_handshaking"), theme::WARN, theme::WARN_BG),
+                TunnelState::Up => (l.get("conn.tunnel_active"), theme::OK, theme::OK_BG),
+                TunnelState::Failed(_) => (l.get("conn.tunnel_failed"), theme::DANGER_TEXT, theme::DANGER_BG),
             };
             ui.horizontal(|ui| {
                 theme::pill(ui, text, color, bg);
@@ -447,26 +461,27 @@ impl PrinterApp {
             }
             let w = ((ui.available_width() - GAP) / 2.0).floor().max(40.0);
             let dash = |s: &str| if s.is_empty() { "–".to_owned() } else { s.to_owned() };
-            theme::stat(ui, ui.available_width(), "Endpunkt", &dash(&t.endpoint));
+            theme::stat(ui, ui.available_width(), l.get("conn.endpoint"), &dash(&t.endpoint));
             theme::stat(
                 ui,
                 ui.available_width(),
-                "Letzter Handshake",
-                &t.handshake_age.map_or("noch keiner".to_owned(), |d| fmt::ago(d.as_secs_f64())),
+                l.get("conn.last_handshake"),
+                &t.handshake_age.map_or_else(|| l.get("conn.no_handshake").to_owned(), |d| fmt::ago(d.as_secs_f64())),
             );
             ui.horizontal(|ui| {
-                theme::stat(ui, w, "Empfangen", &fmt::bytes(t.rx_bytes));
-                theme::stat(ui, w, "Gesendet", &fmt::bytes(t.tx_bytes));
+                theme::stat(ui, w, l.get("conn.rx"), &fmt::bytes(t.rx_bytes));
+                theme::stat(ui, w, l.get("conn.tx"), &fmt::bytes(t.tx_bytes));
             });
         });
     }
 
     fn profiles_card(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let profiles = self.snap.profiles.clone();
         let settings = self.settings().clone();
-        theme::card(ui, "WireGuard-Profile", |ui| {
+        theme::card(ui, l.get("conn.profiles_card"), |ui| {
             if profiles.is_empty() {
-                theme::empty(ui, "Noch kein Profil vorhanden");
+                theme::empty(ui, l.get("conn.no_profiles"));
             }
             let active_name = profiles
                 .iter()
@@ -481,14 +496,14 @@ impl PrinterApp {
                     if profile_row(ui, p, w, selected) && p.name != settings.wg_profile {
                         self.save_settings(ui.ctx(), Settings { wg_profile: p.name.clone(), ..settings.clone() });
                     }
-                    if ui.add(Btn::icon_only(Icon::Trash, format!("Profil {} löschen", p.name))).clicked() {
+                    if ui.add(Btn::icon_only(Icon::Trash, tr!("conn.delete_profile_a11y", p.name))).clicked() {
                         let in_use = selected && settings.mode == ConnectionMode::WireGuard;
-                        let extra = if in_use { " Die Verbindung läuft darüber und geht dabei verloren." } else { "" };
+                        let extra = if in_use { format!(" {}", l.get("conn.delete_profile_in_use")) } else { String::new() };
                         self.confirm_danger(
                             ui.ctx(),
-                            "Profil löschen?",
-                            format!("„{}“ wird mit seinem Schlüssel dauerhaft vom Gerät entfernt.{extra}", p.name),
-                            "Löschen",
+                            l.get("conn.delete_profile_title"),
+                            tr!("conn.delete_profile_body", p.name, extra),
+                            l.get("conn.delete_btn"),
                             Guard::None,
                             vec![AppCommand::DeleteProfile(p.name.clone())],
                         );
@@ -503,18 +518,15 @@ impl PrinterApp {
                     if let WgCheckState::Testing { profile } = &check {
                         ui.horizontal(|ui| {
                             ui.add(egui::Spinner::new().size(18.0));
-                            ui.label(
-                                RichText::new(format!("Prüfe WireGuard-Verbindung „{profile}“ …"))
-                                    .color(theme::ACCENT_TEXT),
-                            );
+                            ui.label(RichText::new(tr!("conn.wg_testing", profile)).color(theme::ACCENT_TEXT));
                         });
                     }
-                    if ui.add(Btn::new("Prüfung abbrechen").width(w).height(48.0)).clicked() {
+                    if ui.add(Btn::new(l.get("conn.wg_cancel_test")).width(w).height(48.0)).clicked() {
                         self.bridge.send(AppCommand::DisconnectWg);
                     }
                 } else {
                     if ui
-                        .add(Btn::new("WireGuard-Verbindung prüfen").icon(Icon::Link).primary().width(w).height(50.0))
+                        .add(Btn::new(l.get("conn.wg_test_btn")).icon(Icon::Link).primary().width(w).height(50.0))
                         .clicked()
                     {
                         self.kb.close(ui.ctx());
@@ -523,7 +535,7 @@ impl PrinterApp {
                     }
                     if self.snap.link == LinkState::Disconnected
                         && self.snap.tunnel.state != TunnelState::Down
-                        && ui.add(Btn::new("WireGuard trennen").width(w).height(46.0)).clicked()
+                        && ui.add(Btn::new(l.get("conn.wg_disconnect_btn")).width(w).height(46.0)).clicked()
                     {
                         self.bridge.send(AppCommand::DisconnectWg);
                     }
@@ -531,19 +543,13 @@ impl PrinterApp {
                 match check {
                     WgCheckState::Idle | WgCheckState::Testing { .. } => {}
                     WgCheckState::Ok { profile, endpoint, rtt_ms } if profile == active_name => {
-                        let ep = if endpoint.is_empty() { "Server".to_owned() } else { endpoint };
-                        theme::hint(
-                            ui,
-                            &format!(
-                                "WireGuard-Verbindung „{profile}“ steht! Handshake mit {ep} erfolgreich ({rtt_ms} ms)."
-                            ),
-                            theme::OK,
-                        );
+                        let ep = if endpoint.is_empty() { l.get("conn.wg_server_fallback").to_owned() } else { endpoint };
+                        theme::hint(ui, &tr!("conn.wg_test_ok", profile, ep, rtt_ms), theme::OK);
                     }
                     WgCheckState::Failed { profile, error } if profile == active_name => {
                         theme::hint(ui, &error, theme::DANGER_TEXT);
                         let copied = self.conn.copied_wg_error.as_deref() == Some(error.as_str());
-                        let label = if copied { "Fehler kopiert" } else { "Fehlertext kopieren" };
+                        let label = if copied { l.get("conn.wg_error_copied") } else { l.get("conn.wg_copy_error") };
                         if ui.add(Btn::new(label).width(w).height(46.0)).clicked() {
                             self.bridge.host.set_clipboard_text(&error);
                             self.conn.copied_wg_error = Some(error);
@@ -552,31 +558,33 @@ impl PrinterApp {
                     WgCheckState::Ok { .. } | WgCheckState::Failed { .. } => {}
                 }
             }
-            ui.label(theme::small("Profil hinzufügen"));
+            ui.label(theme::small(l.get("conn.add_profile")));
             let w = ui.available_width();
             if self.bridge.host.has_camera()
-                && ui.add(Btn::new("QR-Code scannen").icon(Icon::Camera).primary().width(w)).clicked()
+                && ui.add(Btn::new(l.get("conn.scan_qr")).icon(Icon::Camera).primary().width(w)).clicked()
             {
                 self.open_scan(ui.ctx());
             }
-            // Drei Tasten nebeneinander nur, wenn jede Beschriftung ganz hineinpasst; sonst „Text einfügen“ darunter.
-            let labels = ["QR-Bild öffnen", "Datei öffnen", "Text einfügen"];
-            let need = labels
+            let open_img = l.get("conn.open_qr_image");
+            let open_file = l.get("conn.open_file");
+            let paste_txt = l.get("conn.paste_text");
+            let actions = [(0usize, open_img), (1usize, open_file), (2usize, paste_txt)];
+            let need = actions
                 .iter()
-                .map(|l| theme::layout(ui, l, 15.5, theme::TEXT, f32::INFINITY, 1, Align::Center).size().x + 24.0)
+                .map(|(_, txt)| theme::layout(ui, txt, 15.5, theme::TEXT, f32::INFINITY, 1, Align::Center).size().x + 24.0)
                 .fold(0.0, f32::max);
             let per_row = if 3.0 * need + 2.0 * GAP <= w { 3 } else { 2 };
             let mut tapped = None;
-            for chunk in labels.chunks(per_row) {
+            for chunk in actions.chunks(per_row) {
                 theme::row(ui, chunk.len(), |ui, i, w| {
-                    if ui.add(Btn::new(chunk[i]).width(w)).clicked() {
-                        tapped = Some(chunk[i]);
+                    if ui.add(Btn::new(chunk[i].1).width(w)).clicked() {
+                        tapped = Some(chunk[i].0);
                     }
                 });
             }
             match tapped {
-                Some("QR-Bild öffnen") => self.bridge.send(AppCommand::PickWgImage),
-                Some("Datei öffnen") => self.bridge.send(AppCommand::PickWgFile),
+                Some(0) => self.bridge.send(AppCommand::PickWgImage),
+                Some(1) => self.bridge.send(AppCommand::PickWgFile),
                 Some(_) => self.open_wg_text(ui.ctx()),
                 None => {}
             }
@@ -584,20 +592,80 @@ impl PrinterApp {
     }
 
     fn printer_card(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let t = self.snap.telemetry.clone();
-        theme::card(ui, "Klipper", |ui| {
+        theme::card(ui, l.get("conn.klipper_card"), |ui| {
             let version = if t.software_version.is_empty() { "–" } else { &t.software_version };
-            theme::stat(ui, ui.available_width(), "Version", version);
+            theme::stat(ui, ui.available_width(), l.get("conn.version_label"), version);
             self.restart_buttons(ui);
         });
+    }
+
+    fn app_card(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
+        let mut settings = self.settings().clone();
+        let before_lang = settings.language.clone();
+        let custom = self.snap.custom_lang.clone();
+        theme::card(ui, l.get("app.card_title"), |ui| {
+            theme::stat(ui, ui.available_width(), l.get("app.version_label"), APP_VERSION);
+
+            ui.label(theme::small(l.get("app.language_label")));
+            let builtins = [(LANG_DE, "Deutsch"), (LANG_EN, "English")];
+            theme::row(ui, 2, |ui, i, w| {
+                let (code, name) = builtins[i];
+                let selected = settings.language == code || (settings.language.is_empty() && code == LANG_DE);
+                if ui.add(Btn::new(name).width(w).height(48.0).selected(selected)).clicked() {
+                    settings.language = code.to_owned();
+                }
+            });
+            if let Some(c) = &custom {
+                let selected = settings.language == LANG_CUSTOM;
+                ui.horizontal(|ui| {
+                    let w = (ui.available_width() - TOUCH - GAP).max(40.0);
+                    let mut btn = Btn::new(c.name()).width(w).height(48.0).selected(selected);
+                    if selected {
+                        btn = btn.icon(Icon::Check);
+                    }
+                    if ui.add(btn).clicked() {
+                        settings.language = LANG_CUSTOM.to_owned();
+                    }
+                    if ui.add(Btn::icon_only(Icon::Trash, l.get("app.remove_custom_lang_a11y"))).clicked() {
+                        self.bridge.send(AppCommand::RemoveCustomLanguage);
+                    }
+                });
+            }
+
+            let mut load_clicked = false;
+            let mut copy_clicked = false;
+            theme::row(ui, 2, |ui, i, w| {
+                if i == 0 {
+                    load_clicked = ui.add(Btn::new(l.get("app.load_lang_file")).rows(2).width(w).height(50.0)).clicked();
+                } else {
+                    copy_clicked = ui.add(Btn::new(l.get("app.copy_lang_template")).rows(2).width(w).height(50.0)).clicked();
+                }
+            });
+            if load_clicked {
+                self.bridge.send(AppCommand::PickLanguageFile);
+            }
+            if copy_clicked {
+                let tpl = if settings.language == LANG_EN { i18n::EN_TEMPLATE } else { i18n::DE_TEMPLATE };
+                self.bridge.host.set_clipboard_text(tpl);
+                self.bridge.send(AppCommand::ShowInfo(l.get("app.template_copied").to_owned()));
+            }
+            ui.label(theme::small(l.get("app.custom_lang_hint")));
+        });
+        if settings.language != before_lang {
+            self.save_settings(ui.ctx(), settings);
+        }
     }
 }
 
 /// Ein gefundener Drucker als Schaltfläche: Name, darunter Adresse und Zustand.
 fn found_row(ui: &mut Ui, p: &FoundPrinter, width: f32) -> bool {
+    let l = i18n::current();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 60.0), Sense::click());
     let name = if p.name.is_empty() { "Moonraker" } else { &p.name };
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Drucker {name} {}", p.host)));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr!("conn.found_a11y", name, p.host)));
     let fill = if resp.is_pointer_button_down_on() {
         theme::ACCENT_BG
     } else if resp.hovered() {
@@ -609,12 +677,12 @@ fn found_row(ui: &mut Ui, p: &FoundPrinter, width: f32) -> bool {
     painter.rect_filled(rect, 11.0, fill);
     painter.rect_stroke(rect, 11.0, egui::Stroke::new(1.0_f32, theme::blend(theme::LINE, theme::ACCENT_TEXT, 0.5)), egui::StrokeKind::Inside);
     let state = match p.state.as_str() {
-        _ if p.needs_key => "API-Schlüssel nötig",
-        "ready" => "bereit",
-        "startup" => "startet",
-        "shutdown" => "abgeschaltet",
-        "error" => "Fehler",
-        "disconnected" => "Klipper läuft nicht",
+        _ if p.needs_key => l.get("conn.found_needs_key"),
+        "ready" => l.get("conn.found_ready"),
+        "startup" => l.get("conn.found_startup"),
+        "shutdown" => l.get("conn.found_shutdown"),
+        "error" => l.get("conn.found_error"),
+        "disconnected" => l.get("conn.found_disconnected"),
         other => other,
     };
     let port = if p.port == 7125 { String::new() } else { format!(":{}", p.port) };
@@ -629,7 +697,7 @@ fn found_row(ui: &mut Ui, p: &FoundPrinter, width: f32) -> bool {
 
 fn profile_row(ui: &mut Ui, p: &WgProfileSummary, width: f32, selected: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 60.0), Sense::click());
-    resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, format!("Profil {}", p.name)));
+    resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, tr!("conn.profile_a11y", p.name)));
     let fill = if selected {
         theme::ACCENT_BG
     } else if resp.is_pointer_button_down_on() {

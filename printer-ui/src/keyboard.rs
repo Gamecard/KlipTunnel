@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use core_types::UiHost;
+use core_types::{i18n, tr, UiHost};
 use egui::text::CCursorRange;
 use egui::text_edit::TextEditState;
 use egui::{
@@ -85,7 +85,7 @@ pub struct Keyboard {
     last_screen: egui::Vec2,
     repeat: Option<Repeat>,
     pressed: Option<(K, f64)>,
-    message: Option<(&'static str, f64)>,
+    message: Option<(String, f64)>,
     rect: Rect,
 }
 
@@ -117,8 +117,30 @@ impl<'a> Field<'a> {
     }
 }
 
-fn chars(s: &str) -> Row {
-    s.chars().map(|c| (K::Ch(c), 1.0)).collect()
+fn chars_scaled(s: &str, target_width: f32) -> Row {
+    let count = s.chars().count();
+    if count == 0 {
+        return vec![(K::None, target_width)];
+    }
+    let w = target_width / count as f32;
+    s.chars().map(|c| (K::Ch(c), w)).collect()
+}
+
+fn chars_centered(s: &str, target_width: f32) -> Row {
+    let count = s.chars().count();
+    if count == 0 {
+        return vec![(K::None, target_width)];
+    }
+    let total = count as f32;
+    if total >= target_width - 0.01 {
+        return chars_scaled(s, target_width);
+    }
+    let pad = (target_width - total) / 2.0;
+    let mut row = Vec::with_capacity(count + 2);
+    row.push((K::None, pad));
+    row.extend(s.chars().map(|c| (K::Ch(c), 1.0)));
+    row.push((K::None, pad));
+    row
 }
 
 impl Keyboard {
@@ -315,17 +337,36 @@ impl Keyboard {
 
     /// Tastenreihen und ihre Gesamtbreite in Rastereinheiten.
     fn rows(&self, kind: FieldKind, wide: bool) -> (Vec<Row>, f32) {
-        let (toggle, a, b, c, left) = match self.layer {
+        let l = i18n::current();
+        let (toggle, row1, row2, c_str, left) = match self.layer {
             Layer::Pad => return (pad_rows(kind), 4.0),
-            Layer::Symbols => (K::To(Layer::Letters), "!\"#$%&/()=?", "+-*_:;,.'@\\", "[]{}<>|~", K::Ch('^')),
-            Layer::Letters => (K::To(Layer::Symbols), "qwertzuiopü", "asdfghjklöä", "yxcvbnmß", K::Shift),
+            Layer::Symbols => (
+                K::To(Layer::Letters),
+                chars_scaled("!\"#$%&/()=?", 11.0),
+                chars_centered("+-*_:;,.'@\\", 11.0),
+                "[]{}<>|~",
+                K::Ch('^'),
+            ),
+            Layer::Letters => (
+                K::To(Layer::Symbols),
+                chars_scaled(l.get("kb.row1"), 11.0),
+                chars_centered(l.get("kb.row2"), 11.0),
+                l.get("kb.row3"),
+                K::Shift,
+            ),
         };
-        let mut third = vec![(left, 1.5)];
-        third.extend(chars(c));
-        third.push((K::Backspace, 1.5));
+        let c_count = c_str.chars().count();
+        let (side_w, c_key_w) = if c_count <= 8 {
+            ((11.0 - c_count as f32) / 2.0, 1.0)
+        } else {
+            (1.5, 8.0 / c_count as f32)
+        };
+        let mut third = vec![(left, side_w)];
+        third.extend(c_str.chars().map(|c| (K::Ch(c), c_key_w)));
+        third.push((K::Backspace, side_w));
         // Im Adressfeld führt diese Taste zurück zum Ziffernblock; „_“ kommt in Hostnamen nicht vor.
         let second = if kind == FieldKind::Host { K::To(Layer::Pad) } else { K::Ch('_') };
-        let mut rows = vec![chars(a), chars(b), third, vec![(toggle, 1.7), (second, 1.0), (K::Ch('-'), 1.0)]];
+        let mut rows = vec![row1, row2, third, vec![(toggle, 1.7), (second, 1.0), (K::Ch('-'), 1.0)]];
 
         if wide {
             // Querformat: Ziffernblock und Werkzeuge rechts statt eigener Zeilen.
@@ -338,7 +379,7 @@ impl Keyboard {
             ];
             for ((row, digits), tools) in rows.iter_mut().zip(["789", "456", "123", ",0."]).zip(tools) {
                 row.push((K::None, 0.3));
-                row.extend(chars(digits));
+                row.extend(digits.chars().map(|c| (K::Ch(c), 1.0)));
                 row.push((K::None, 0.2));
                 row.extend(tools);
             }
@@ -466,32 +507,33 @@ impl Keyboard {
             let on = lit == Some(key) || down.is_some_and(|p| rect.contains(p));
             self.paint_key(ui, index, rect, key, on);
         }
-        if self.message.is_some_and(|(_, until)| now >= until) {
+        if self.message.as_ref().is_some_and(|(_, until)| now >= *until) {
             self.message = None;
-        } else if let Some((_, until)) = self.message {
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.01)));
+        } else if let Some((_, until)) = &self.message {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((*until - now).max(0.01)));
         }
     }
 
     fn paint_key(&self, ui: &mut Ui, index: usize, cell: Rect, key: K, on: bool) {
+        let l = i18n::current();
         let shifted = self.shift != Shift::Off;
         let label = match key {
             K::Ch(c) => self.shifted(c).to_string(),
-            K::Space => "Leerzeichen".to_owned(),
-            K::Shift => "Umschalt".to_owned(),
-            K::Backspace => "Löschen".to_owned(),
-            K::Left => "Cursor links".to_owned(),
-            K::Right => "Cursor rechts".to_owned(),
-            K::Paste => "Einfügen".to_owned(),
-            K::Enter => "Enter".to_owned(),
-            K::Done => "Fertig".to_owned(),
-            K::To(Layer::Symbols) => "Symbole".to_owned(),
-            K::To(Layer::Letters) => "Buchstaben".to_owned(),
-            K::To(Layer::Pad) => "Ziffern".to_owned(),
+            K::Space => l.get("kb.space").to_owned(),
+            K::Shift => l.get("kb.shift").to_owned(),
+            K::Backspace => l.get("kb.backspace").to_owned(),
+            K::Left => l.get("kb.left").to_owned(),
+            K::Right => l.get("kb.right").to_owned(),
+            K::Paste => l.get("kb.paste").to_owned(),
+            K::Enter => l.get("kb.enter").to_owned(),
+            K::Done => l.get("kb.done").to_owned(),
+            K::To(Layer::Symbols) => l.get("kb.symbols").to_owned(),
+            K::To(Layer::Letters) => l.get("kb.letters").to_owned(),
+            K::To(Layer::Pad) => l.get("kb.digits").to_owned(),
             K::None => return,
         };
         let resp = ui.interact(cell, ui.scope_id().with(("taste", index)), Sense::click());
-        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Taste {label}")));
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr!("kb.key_a11y", label)));
 
         let rect = cell.shrink2(vec2(2.0, 3.0));
         let (fill, stroke) = match key {
@@ -525,7 +567,7 @@ impl Keyboard {
             K::To(Layer::Symbols) => ("!#+".to_owned(), 14.5),
             K::To(Layer::Letters) => ("ABC".to_owned(), 14.5),
             K::To(Layer::Pad) => ("123".to_owned(), 14.5),
-            K::Paste => (self.message.map_or(label, |m| m.0.to_owned()), 14.0),
+            K::Paste => (self.message.as_ref().map_or(label, |m| m.0.clone()), 14.0),
             K::Done => (label, 15.0),
             _ => (label, 19.5),
         };
@@ -574,7 +616,7 @@ impl Keyboard {
                     let text = if multiline { text } else { text.trim().replace('\n', " ") };
                     self.queue.push(Event::Paste(text));
                 }
-                None => self.message = Some(("Nichts kopiert", now + 2.0)),
+                None => self.message = Some((tr!("kb.nothing_copied"), now + 2.0)),
             },
             K::Done => self.close(ctx),
             K::None => {}
@@ -610,7 +652,8 @@ impl Keyboard {
 }
 
 fn pad_rows(kind: FieldKind) -> Vec<Row> {
-    let mut rows = vec![chars("789"), chars("456"), chars("123")];
+    let sep = i18n::current().decimal_sep();
+    let mut rows = vec![chars_scaled("789", 3.0), chars_scaled("456", 3.0), chars_scaled("123", 3.0)];
     rows[0].push((K::Backspace, 1.0));
     rows[1].extend([(K::Left, 0.5), (K::Right, 0.5)]);
     rows[2].push((K::Paste, 1.0));
@@ -618,7 +661,7 @@ fn pad_rows(kind: FieldKind) -> Vec<Row> {
         FieldKind::Host => {
             vec![(K::Ch('.'), 0.75), (K::Ch('0'), 0.75), (K::Ch(':'), 0.75), (K::To(Layer::Letters), 0.75)]
         }
-        FieldKind::Decimal => vec![(K::Ch(','), 1.0), (K::Ch('0'), 2.0)],
+        FieldKind::Decimal => vec![(K::Ch(sep), 1.0), (K::Ch('0'), 2.0)],
         _ => vec![(K::Ch('0'), 3.0)],
     });
     rows[3].push((K::Done, 1.0));

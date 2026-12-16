@@ -1,0 +1,461 @@
+# KlipTunnel – English translation file (template for custom translations)
+#
+# Creating your own translation:
+# 1. Copy this file (e.g. as fr.lang or custom.txt).
+# 2. Update meta.code and meta.name and translate the values to the right of "=".
+# 3. Keep placeholders like {0}, {1}; \n produces a line break.
+# 4. In the app, go to "Connection" → "App & Language" → "Load translation file".
+# Missing keys automatically fall back to English (or German).
+
+meta.code = en
+meta.name = English
+meta.decimal_sep = .
+
+# On-screen keyboard (3 letter rows)
+kb.row1 = qwertyuiop
+kb.row2 = asdfghjkl
+kb.row3 = zxcvbnm
+kb.key_a11y = Key {0}
+kb.space = Space
+kb.shift = Shift
+kb.backspace = Backspace
+kb.left = Cursor left
+kb.right = Cursor right
+kb.paste = Paste
+kb.enter = Enter
+kb.done = Done
+kb.symbols = Symbols
+kb.letters = Letters
+kb.digits = Digits
+kb.nothing_copied = Nothing copied
+
+# Navigation & header
+tab.dashboard = Dashboard
+tab.webcam = Webcam
+tab.console = Console
+tab.files = Files
+tab.connection = Connection
+nav.tab_a11y = Tab {0}
+
+status.disconnected = Disconnected
+status.connecting = Connecting …
+status.retrying = No connection, attempt {0}
+status.printing_pct = Printing · {0} %
+status.paused_pct = Paused · {0} %
+status.ready = Ready
+status.klipper_startup = Klipper starting …
+status.klipper_shutdown = Klipper: Shutdown
+status.klipper_error = Klipper: Error
+status.klipper_disconnected = Klipper disconnected
+status.klipper_waiting = Connected, waiting for Klipper …
+
+header.status_a11y = Status: {0}
+header.wg_up = WG active
+header.wg_handshaking = WG …
+header.wg_failed = WG error
+header.home_wifi = Home Wi-Fi
+header.wg_down = WG off
+header.estop = E-STOP
+
+# E-STOP dialog & notices
+estop.title = Stop printer immediately?
+estop.body = Heaters and motors will be turned off; any running print will be lost.
+estop.disconnected_warn = Not connected to printer: the command will likely not reach it. Switch off at the machine in an emergency!
+estop.confirm = STOP NOW
+estop.cancel = Back, do not stop
+
+notice.one_more = 1 more notice
+notice.many_more = {0} more notices
+notice.a11y = Notice: {0}
+notice.copied = Copied
+notice.copy_error = Copy error
+
+# Dashboard
+dash.connecting = Connecting …
+dash.retrying_title = No connection (attempt {0})
+dash.no_printer_title = No printer configured
+dash.no_printer_body = Find your printer under Connection (via Wi-Fi or WireGuard) or enter its IP address.
+dash.disconnected_title = Not connected
+dash.disconnected_body = Controls are locked until connected.
+dash.last_known_state = Showing last known state below.
+dash.btn_settings = Settings
+dash.btn_find_connect = Find & connect
+dash.btn_retry_now = Try now
+dash.btn_connect = Connect
+
+klippy.startup_title = Klipper starting …
+klippy.startup_body = Please wait a moment.
+klippy.unreachable_title = Klipper unreachable
+klippy.unreachable_body = Moonraker is running, but is not connected to the Klipper service.
+klippy.shutdown_title = Klipper has shut down
+klippy.error_title = Klipper reported an error
+klippy.no_reason = Klipper gave no reason.
+klippy.firmware_restart = Firmware restart
+klippy.klipper_restart = Klipper restart
+klippy.restart_confirm_body = A print job is active. Restarting will abort it and turn off the heaters.
+klippy.restart_confirm_btn = Restart
+
+job.card_title = Print job
+job.empty = No print job loaded
+job.select_file = Select file
+job.state_halted = Interrupted
+job.state_standby = Standby
+job.state_printing = Printing
+job.state_paused = Paused
+job.state_complete = Complete
+job.state_cancelled = Cancelled
+job.state_error = Error
+job.no_filename = Print without file
+job.layer = Layer
+job.elapsed = Elapsed
+job.remaining = Remaining
+job.eta = Estimated finish
+job.resume = Resume
+job.pause = Pause
+job.cancel = Cancel
+job.cancel_title = Cancel print?
+job.cancel_body = "{0}" will be stopped and cannot be resumed.
+job.cancel_btn = Cancel print
+job.print = Print
+job.reprint = Print again
+job.start_title = Start print?
+job.start_body = {0}\n\nIs the print bed clear?
+job.start_btn = Start print
+
+temp.card_title = Temperatures
+temp.extruder = Extruder
+temp.bed = Heated bed
+temp.missing = not present
+temp.off = Off
+temp.target_sub = Target
+temp.target_a11y = Target {0}
+temp.cooldown = Cooldown
+temp.cooldown_sub = all off
+temp.preset_name = Preset {0}
+temp.override_title = {0} during print?
+temp.override_body = A print job is active. Changing temperatures may ruin the print.
+temp.override_btn = Set anyway
+
+tool.card_title = Toolhead
+tool.axis_mm = {0} in mm
+tool.locked_not_ready = Locked while Klipper is not ready.
+tool.locked_printing = Moving and homing are locked while printing.
+tool.locked_paused = Print paused: moving is allowed, homing is locked.
+tool.unhomed_hint = Not homed: {0}. Home before moving.
+tool.home_label = Homing
+tool.home_all = All
+tool.home_all_a11y = Home all
+tool.home_axis_a11y = Home {0}
+tool.step_label = Step size in mm
+tool.jog_plus_a11y = {0} plus
+tool.jog_minus_a11y = {0} minus
+
+factor.card_title = Controls
+factor.speed = Speed
+factor.flow = Flow
+factor.fan = Part cooling fan
+factor.no_fan = The printer reports no part cooling fan.
+slider.decrease_a11y = Decrease {0}
+slider.increase_a11y = Increase {0}
+
+chart.a11y = Temperature history
+chart.5min_ago = 5 min ago
+chart.now = now
+
+# Webcam
+cam.image_a11y = Webcam image
+cam.not_connected = Not connected to printer
+cam.no_url = No webcam URL set (Connection tab)
+cam.stalled = No new frames for {0}
+cam.waiting = Waiting for first frame …
+cam.no_image = No image
+cam.fps_info = {0} fps · {1} × {2}
+cam.fps_limit_label = Limit frame rate (fps)
+cam.fps_max = Max
+cam.fps_saving_hint = Saves data (snapshots)
+cam.flip_label = Mirror image
+cam.flip_h = Horizontal
+cam.flip_v = Vertical
+cam.flip_h_a11y = Mirror horizontal
+cam.flip_v_a11y = Mirror vertical
+cam.cameras_title = Cameras
+cam.no_cameras = The printer reports no cameras. You can enter a URL in the Connection tab.
+cam.unnamed = Unnamed
+
+# Console & macros
+con.tab_console = Console
+con.tab_macros = Macros
+con.empty = No output yet
+con.clear_a11y = Clear console
+con.to_bottom = To bottom
+con.input_hint = Enter G-code
+con.disconnected_hint = Not connected
+con.history_prev_a11y = Previous command
+con.history_next_a11y = Next command
+con.send_a11y = Send
+con.macro_search_hint = Search macro
+con.macro_refresh_a11y = Reload macros
+con.no_macros = No macros available
+con.no_macro_found = No macro found
+con.one_param = 1 parameter
+con.many_params = {0} parameters
+con.run_macro_title = Run {0}?
+con.run_macro_body = A print job is active. Running this macro will interfere with the ongoing print.
+con.run_btn = Run
+
+# Files
+files.sort_newest = Newest
+files.sort_name = Name
+files.sort_a11y = Sort: {0}
+files.search_hint = Search file
+files.refresh_a11y = Refresh files
+files.none_found = No file found
+files.none_on_printer = No G-code files on printer
+files.disconnected = Not connected
+files.uploading = Uploading: {0}
+files.upload_progress = {0} of {1} · {2} %
+files.upload_btn = Upload
+files.upload_print_btn = Upload and print
+files.upload_print_title = Upload and print?
+files.upload_print_body = Printing will start immediately after upload without further confirmation. Is the print bed clear?
+files.choose_file_btn = Choose file
+files.row_a11y = File {0}
+
+# Connection, WireGuard & app
+conn.err_port = Port must be between 1 and 65535 (usually 7125).
+conn.err_api_key = API key contains invalid characters.
+conn.err_no_wg_profile = Please add and select a WireGuard profile below first.
+conn.card_title = Connection
+conn.state_disconnected = Disconnected
+conn.state_connecting = Connecting …
+conn.state_connected = Connected
+conn.state_retrying = Interrupted, attempt {0} in progress
+conn.wg_direct_home = Direct on home Wi-Fi
+conn.wg_off = WireGuard: Off
+conn.wg_handshaking = WireGuard: Handshake …
+conn.wg_active = WireGuard: Active
+conn.wg_error = WireGuard: Error
+conn.tunnel_stats = Tunnel active · {0} ↓ / {1} ↑
+conn.tunnel_named_stats = Tunnel "{0}" active · {1} ↓ / {2} ↑
+conn.search_wg_building = Establishing WireGuard tunnel …
+conn.search_wg_scanning = Tunnel active – searching for printer on home network …
+conn.search_scanning = Searching for printer …
+conn.no_host_wg_up = WireGuard tunnel active – search for printer or enter IP below.
+conn.no_host_wg = No printer configured yet – "Connect" establishes WireGuard and searches for the printer.
+conn.no_host_lan = No printer configured yet – "Connect" searches automatically.
+conn.via_lan = direct via LAN
+conn.via_wg = via WireGuard
+conn.via_wg_profile = via WireGuard profile "{0}"
+conn.btn_searching = Searching …
+conn.btn_connect = Connect
+conn.btn_disconnect_tunnel = Disconnect tunnel
+conn.btn_disconnect = Disconnect
+conn.btn_reconnect = Reconnect
+
+conn.printer_card = Printer
+conn.access_mode = Connection mode
+conn.mode_lan = Direct (LAN)
+conn.mode_wg = WireGuard (in-app tunnel)
+conn.host_label = IP address or hostname
+conn.host_hint = Enter IP address
+conn.port_label = Port
+conn.webcam_label = Webcam URL
+conn.api_key_label = API key (usually not needed)
+conn.api_key_hint = empty = none
+conn.unsaved_changes = Changes are not saved yet.
+conn.btn_discard = Discard
+conn.btn_save = Save
+
+conn.find_running = Searching …
+conn.find_wg = Find printer via WireGuard
+conn.find_lan = Find printer on Wi-Fi
+conn.find_none_wg_up = WireGuard tunnel is active, but no printer responded on the home network. Is the printer turned on? You can also enter the IP manually below.
+conn.find_none_wg = No printer found via WireGuard. Is the printer running on your home network and allowed by the WireGuard profile?
+conn.find_none_lan = No printer found. Is it turned on and connected to the same Wi-Fi network?
+conn.found_tap_hint = Found – tap to select
+conn.found_a11y = Printer {0} {1}
+conn.found_needs_key = API key required
+conn.found_ready = ready
+conn.found_startup = starting
+conn.found_shutdown = shut down
+conn.found_error = error
+conn.found_disconnected = Klipper not running
+
+conn.tunnel_card = Tunnel status
+conn.tunnel_off = Off
+conn.tunnel_handshaking = Handshaking …
+conn.tunnel_active = Active
+conn.tunnel_failed = Error
+conn.endpoint = Endpoint
+conn.last_handshake = Last handshake
+conn.no_handshake = none yet
+conn.rx = Received
+conn.tx = Sent
+
+conn.profiles_card = WireGuard profiles
+conn.no_profiles = No profile yet
+conn.profile_a11y = Profile {0}
+conn.delete_profile_a11y = Delete profile {0}
+conn.delete_profile_title = Delete profile?
+conn.delete_profile_body = "{0}" and its key will be permanently removed from this device.{1}
+conn.delete_profile_in_use = The active connection uses it and will be disconnected.
+conn.delete_btn = Delete
+conn.wg_testing = Testing WireGuard connection "{0}" …
+conn.wg_cancel_test = Cancel test
+conn.wg_test_btn = Test WireGuard connection
+conn.wg_disconnect_btn = Disconnect WireGuard
+conn.wg_server_fallback = server
+conn.wg_test_ok = WireGuard connection "{0}" active! Handshake with {1} succeeded ({2} ms).
+conn.wg_error_copied = Error copied
+conn.wg_copy_error = Copy error message
+conn.add_profile = Add profile
+conn.scan_qr = Scan QR code
+conn.open_qr_image = Open QR image
+conn.open_file = Open file
+conn.paste_text = Paste text
+
+conn.klipper_card = Klipper
+conn.version_label = Version
+
+app.card_title = App & Language
+app.version_label = KlipTunnel version
+app.language_label = Language
+app.load_lang_file = Load translation file
+app.copy_lang_template = Copy template
+app.template_copied = Translation template copied to clipboard.
+app.remove_custom_lang_a11y = Remove custom translation
+app.custom_lang_loaded = Language "{0}" loaded ({1} entries).
+app.custom_lang_removed = Custom translation removed.
+app.custom_lang_hint = Custom translations can be loaded from a .lang or .txt file.
+
+# Dialogs
+dlg.back = Back
+dlg.cancel = Cancel
+dlg.guard_job_running = A print job is already running.
+dlg.guard_job_ended = The print job has already finished.
+dlg.guard_disconnected = Not connected to printer.
+dlg.guard_not_ready = Klipper is not ready.
+dlg.temp_title = Target temperature: {0}
+dlg.temp_range = {0}Degrees Celsius (0 to {1})
+dlg.temp_hint = e.g. 210
+dlg.printer_not_ready = The printer is currently not ready.
+dlg.temp_err_range = Please enter a number between 0 and {0}.
+dlg.temp_off = Off (0 °C)
+dlg.temp_set = Set
+dlg.macro_no_default = no default
+dlg.macro_bad_chars = {0}: Characters " ; # are not allowed here.
+dlg.wg_title = Paste WireGuard configuration
+dlg.wg_profile_name = Profile name
+dlg.wg_name_exists = A profile with this name already exists.
+dlg.wg_conf_content = .conf file content
+dlg.wg_from_clipboard = From clipboard
+dlg.wg_clipboard_empty = Clipboard does not contain any text.
+dlg.wg_clear = Clear field
+dlg.wg_import = Import
+dlg.wg_err_no_name = Please enter a profile name.
+dlg.wg_err_no_text = Please paste the .conf file content.
+dlg.wg_err_no_interface = Missing [Interface] section with PrivateKey.
+dlg.wg_err_no_peer = Missing [Peer] section with PublicKey.
+dlg.scan_title = Scan QR code
+dlg.scan_starting = Starting camera …
+dlg.scan_permission = Please allow camera access.
+dlg.scan_aim = Hold the QR code close enough to fill the frame.
+dlg.scan_failed = Scan failed.
+dlg.scan_retry = Scan again
+
+# Formatting & validation
+fmt.ago = {0} ago
+fmt.weekdays = Mon,Tue,Wed,Thu,Fri,Sat,Sun
+fmt.tomorrow = tomorrow {0}
+fmt.today = today {0}
+fmt.date_unknown = Unknown date
+fmt.err_https_host = https is not supported. Please enter only the address, e.g. 192.168.1.50
+fmt.err_empty_host = Please enter the IP address or hostname of the printer.
+fmt.err_bad_port = "{0}" is not a valid port (1 to 65535).
+fmt.err_ipv6_bracket = Missing closing bracket "]" in IPv6 address.
+fmt.err_bad_ipv6 = "{0}" is not a valid IPv6 address.
+fmt.err_after_bracket = Only ":port" may follow "]".
+fmt.err_bad_address = "{0}" is not a valid address.
+fmt.err_missing_host_before_colon = Missing address before colon.
+fmt.err_bad_ip = "{0}" is not a valid IP address.
+fmt.err_bad_hostname = "{0}" is not a valid hostname.
+fmt.err_webcam_spaces = Webcam URL must not contain spaces.
+fmt.err_webcam_https = https is not supported for the webcam.
+fmt.err_webcam_prefix = Webcam URL must start with "/" or "http://".
+
+# Background engine & networking
+eng.not_connected = Not connected to printer – command was not executed.
+eng.estop_no_tunnel = E-STOP not sent: WireGuard tunnel is not active!
+eng.estop_ok = E-STOP triggered – Klipper has stopped.
+eng.estop_failed = E-STOP FAILED: {0}. Switch off the printer at the power switch!
+eng.save_failed = Could not save settings: {0}
+eng.no_host = Please search for a printer or enter its IP address first.
+eng.no_wg_profile = Please import and select a WireGuard profile first.
+eng.wg_unreadable = WireGuard profile "{0}" cannot be read: {1}
+eng.upload_aborted = Upload of "{0}" aborted: connection closed.
+eng.upload_ok = "{0}" uploaded.
+eng.upload_failed = Upload of "{0}" failed: {1}
+eng.upload_no_conn = "{0}" was not uploaded: not connected to printer.
+eng.printer_found = Printer found: {0}
+eng.printer_needs_auth = Printer {0} found, but Moonraker denied access (enter API key or allow subnet under trusted_clients in moonraker.conf).
+eng.wg_up_no_printer = WireGuard tunnel is active, but no printer responded on port {0}. Is the printer turned on? You can also enter the IP manually below.
+eng.no_printer_found = No printer found. Please check if the printer is turned on and reachable.
+eng.multiple_printers = Multiple printers found – please tap the desired printer.
+eng.wg_check_ok = WireGuard "{0}" connected ({1}, {2} ms).
+eng.webcam_ended = Webcam stream ended.
+eng.wifi_required = Wi-Fi search requires an active Wi-Fi connection. When away from home, select "WireGuard (in-app tunnel)".
+eng.import_wg_first = Please import and select a WireGuard profile below first.
+eng.wg_no_private_net = The WireGuard profile does not allow access to a private home network (check AllowedIPs).
+eng.invalid_wg_conf = Invalid WireGuard configuration: {0}
+eng.profile_save_failed = Could not save profile: {0}
+eng.profile_imported = WireGuard profile "{0}" imported.
+eng.profile_delete_failed = Could not delete profile: {0}
+eng.add_wg_first = Please add a WireGuard profile first.
+eng.no_camera_perm = Camera permission denied. You can grant it in Android Settings → Apps → KlipTunnel → Permissions.
+eng.peer_fallback = peer
+eng.wg_conn_failed = WireGuard connection to {0} failed: {1}
+eng.wg_tunnel_ended = WireGuard tunnel closed.
+eng.wg_timeout_wifi = No response from WireGuard server {0} (timeout). Note: This phone is currently on Wi-Fi – many routers (e.g. UniFi) block WireGuard from inside your own home Wi-Fi. Please briefly disable Wi-Fi and test via mobile data.
+eng.wg_timeout_mobile = No response from WireGuard server {0} (timeout). Please check: 1. Does your phone have internet access? 2. Are the public IP/domain and UDP port forwarding on your router correct? 3. Is this WireGuard peer enabled on your router?
+eng.wg_tunnel_failed = WireGuard tunnel failed: {0}
+eng.wg_no_reply = WireGuard tunnel is not responding. On your home Wi-Fi, select "Direct (LAN)"; when away, check endpoint and keys.
+eng.neither_wg_nor_lan = Neither the WireGuard server nor any printer on the current Wi-Fi (port {0}) responded. Is the printer turned on?
+lang.err_empty = The file contains no recognizable translations (format: key = Text).
+lang.err_save = Could not save translation file: {0}
+
+# Moonraker, camera & QR errors
+mr.timeout = Timeout {0}
+mr.cam_no_reply = – camera at {0} is not responding
+mr.cam_redirect_no_target = Redirect without target
+mr.cam_stream_ended = Camera closed the stream
+mr.cam_nothing = nothing recognizable
+mr.cam_not_video = Server at this address returned {0} instead of a camera image
+mr.cam_http_401 = Camera requires authentication (HTTP 401)
+mr.cam_http_404 = No camera found at this address (HTTP 404)
+mr.cam_http_502 = Camera service on the printer is not running (HTTP {0})
+mr.cam_http_other = Camera reported an error (HTTP {0})
+mr.cam_broken = Camera stream is malformed: {0}
+mr.cam_decode_err = Could not decode camera frame: {0}
+mr.cam_unreadable = Camera is not sending readable JPEG images ({0})
+mr.unauthorized = Moonraker denied access: check the API key in settings or add this device's address to [authorization] trusted_clients in moonraker.conf
+mr.http_403 = Server refused the action
+mr.http_404 = Not found on server
+mr.http_413 = File is larger than allowed by the server
+mr.http_502 = Moonraker is unreachable through the web server
+mr.http_other = Server reported an error
+mr.klippy_not_ready = Klipper is not ready
+mr.klippy_not_ready_detail = Klipper is not ready: {0}
+mr.klippy_disconnected = Moonraker is not connected to Klipper
+mr.protocol = Unexpected response from Moonraker: {0}
+mr.invalid_addr = Invalid address: {0}
+mr.https_unsupported = https:// is not supported for the camera, please enter an http:// URL
+mr.too_many_redirects = Camera URL redirected too many times
+mr.conn_refused = {0} refused the connection: is the service running and is the port correct?
+mr.conn_timeout = {0} is not responding (timeout): is the printer turned on and the address correct?
+mr.conn_unreachable = {0} is unreachable from this network
+mr.conn_failed = Connection to {0} failed: {1}
+
+qr.unsupported = Unsupported image format (PNG and JPEG only)
+qr.too_large = Image is too large
+qr.damaged = Image is damaged or incomplete
+qr.not_found = No readable QR code found in image

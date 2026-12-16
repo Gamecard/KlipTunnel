@@ -14,7 +14,7 @@ use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
 };
-use wg_config::{PickedConf, PickedGcode, ProfileStore, SettingsStore};
+use wg_config::{PickedConf, PickedGcode, PickedLang, ProfileStore, SettingsStore, StoredTranslation, TranslationStore};
 use wg_tunnel::{HybridConnector, WgTunnel};
 
 use crate::{
@@ -47,6 +47,7 @@ enum Internal {
     WebcamError(u64, Option<String>),
     ImagePicked(PickResult<String>),
     ConfPicked(PickResult<PickedConf>),
+    LangPicked(PickResult<PickedLang>),
     Discovered {
         generation: u64,
         result: Result<Vec<FoundPrinter>, String>,
@@ -114,6 +115,7 @@ struct Engine {
     platform: Arc<dyn Platform>,
     repaint: Repaint,
     settings_store: SettingsStore,
+    translation_store: TranslationStore,
     profiles: ProfileStore,
     snap: AppSnapshot,
     snapshot_tx: watch::Sender<AppSnapshot>,
@@ -161,13 +163,30 @@ pub fn spawn(data_dir: PathBuf, platform: Arc<dyn Platform>, repaint: Repaint) -
     let (preview_tx, scan_preview) = watch::channel(None);
 
     let settings_store = SettingsStore::new(&data_dir);
+    let translation_store = TranslationStore::new(&data_dir);
     let configured = settings_store.exists();
-    let settings = settings_store.load();
+    let mut settings = settings_store.load();
+    if !configured {
+        if let Some(sys) = platform.system_language() {
+            if !sys.to_ascii_lowercase().starts_with("de") {
+                settings.language = LANG_EN.to_owned();
+            }
+        }
+    }
+    let custom_lang = translation_store
+        .load()
+        .and_then(|s| i18n::Lang::parse_custom(&s.name, &s.text).map(|(l, _)| l));
+    if settings.language == LANG_CUSTOM && custom_lang.is_none() {
+        settings.language = LANG_DE.to_owned();
+    }
+    #[cfg(not(test))]
+    i18n::set_global(i18n::Lang::resolve(&settings.language, custom_lang.as_ref()));
     let want_link = configured && !settings.host.trim().is_empty();
     let engine = Engine {
         profiles: ProfileStore::new(&data_dir),
-        snap: AppSnapshot { settings, ..Default::default() },
+        snap: AppSnapshot { settings, custom_lang, ..Default::default() },
         settings_store,
+        translation_store,
         network: platform.network_id(),
         platform,
         repaint,
@@ -220,15 +239,16 @@ impl Engine {
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
+            let lang = self.current_lang();
             let changed = tokio::select! {
                 // Befehle zuerst: der Not-Aus darf nie hinter Telemetrie warten.
                 biased;
                 command = commands.recv() => match command {
-                    Some(command) => { self.handle_command(command); true }
+                    Some(command) => { i18n::scope(&lang, || self.handle_command(command)); true }
                     None => return,
                 },
-                Some(event) = internal.recv() => { self.handle_internal(event); true }
-                _ = tick.tick() => self.handle_tick(),
+                Some(event) = internal.recv() => { i18n::scope(&lang, || self.handle_internal(event)); true }
+                _ = tick.tick() => i18n::scope(&lang, || self.handle_tick()),
             };
             if changed {
                 self.publish();
@@ -348,6 +368,21 @@ impl Engine {
                     let _ = tx.send(Internal::GcodePicked { result, start_print });
                 }));
             }
+            AppCommand::PickLanguageFile => {
+                let tx = self.internal_tx.clone();
+                self.platform.pick_lang(Box::new(move |result| {
+                    let _ = tx.send(Internal::LangPicked(result));
+                }));
+            }
+            AppCommand::ImportLanguageText { name, text } => {
+                self.import_language(&name, &text);
+            }
+            AppCommand::RemoveCustomLanguage => {
+                self.remove_custom_language();
+            }
+            AppCommand::ShowInfo(text) => {
+                self.notice(NoticeLevel::Info, text);
+            }
             AppCommand::ClearConsole => self.snap.console = Arc::default(),
             AppCommand::DismissNotice(id) => Arc::make_mut(&mut self.snap.notices).retain(|n| n.id != id),
             AppCommand::AppResumed => {
@@ -363,7 +398,7 @@ impl Engine {
         // Während des Verbindungsaufbaus nichts einreihen: Es würde später unerwartet ausgeführt.
         let connected = self.snap.link == LinkState::Connected;
         if !connected || !self.link.as_ref().is_some_and(|l| l.commands.send(command).is_ok()) {
-            self.error("Nicht mit dem Drucker verbunden – Befehl wurde nicht ausgeführt.");
+            self.error(tr!("eng.not_connected"));
         }
     }
 
@@ -377,7 +412,7 @@ impl Engine {
             }
             None if self.snap.settings.mode == ConnectionMode::Lan => Arc::new(HybridConnector::lan()),
             None => {
-                self.error("NOT-AUS nicht gesendet: Der WireGuard-Tunnel ist nicht aktiv!");
+                self.error(tr!("eng.estop_no_tunnel"));
                 return;
             }
         };
@@ -397,6 +432,46 @@ impl Engine {
         });
     }
 
+    fn current_lang(&self) -> Arc<i18n::Lang> {
+        i18n::Lang::resolve(&self.snap.settings.language, self.snap.custom_lang.as_ref())
+    }
+
+    fn sync_global_lang(&self) {
+        #[cfg(not(test))]
+        i18n::set_global(self.current_lang());
+    }
+
+    fn import_language(&mut self, name: &str, text: &str) {
+        let Some((lang, count)) = i18n::Lang::parse_custom(name, text) else {
+            self.error(tr!("lang.err_empty"));
+            return;
+        };
+        let stored = StoredTranslation { name: lang.name().to_owned(), text: text.to_owned() };
+        if let Err(e) = self.translation_store.save(&stored) {
+            self.error(tr!("lang.err_save", e));
+            return;
+        }
+        let lang_name = lang.name().to_owned();
+        self.snap.custom_lang = Some(lang);
+        let mut settings = self.snap.settings.clone();
+        settings.language = LANG_CUSTOM.to_owned();
+        self.save_settings(settings);
+        self.sync_global_lang();
+        self.notice(NoticeLevel::Success, tr!("app.custom_lang_loaded", lang_name, count));
+    }
+
+    fn remove_custom_language(&mut self) {
+        let _ = self.translation_store.delete();
+        self.snap.custom_lang = None;
+        if self.snap.settings.language == LANG_CUSTOM {
+            let mut settings = self.snap.settings.clone();
+            settings.language = LANG_DE.to_owned();
+            self.save_settings(settings);
+        }
+        self.sync_global_lang();
+        self.notice(NoticeLevel::Info, tr!("app.custom_lang_removed"));
+    }
+
     fn save_settings(&mut self, settings: Settings) {
         let old = std::mem::replace(&mut self.snap.settings, settings);
         let new = &self.snap.settings;
@@ -404,9 +479,13 @@ impl Engine {
             (s.mode, s.host.clone(), s.port, s.api_key.clone(), (s.mode == ConnectionMode::WireGuard).then(|| s.wg_profile.clone()))
         };
         let target_changed = target(&old) != target(new);
-        let webcam_changed = old.webcam_url != new.webcam_url;
+        let webcam_changed = old.webcam_url != new.webcam_url || old.webcam_max_fps != new.webcam_max_fps;
+        let lang_changed = old.language != new.language;
+        if lang_changed {
+            self.sync_global_lang();
+        }
         if let Err(e) = self.settings_store.save(&self.snap.settings) {
-            self.error(format!("Einstellungen konnten nicht gespeichert werden: {e}"));
+            self.error(tr!("eng.save_failed", e));
         }
         if self.snap.settings.mode != ConnectionMode::WireGuard
             || self.standby_tunnel.as_ref().is_some_and(|s| s.profile_name != self.snap.settings.wg_profile)
@@ -483,7 +562,7 @@ impl Engine {
                 t.shutdown();
             }
             self.want_link = false;
-            self.error("Bitte zuerst einen Drucker suchen oder seine IP-Adresse eintragen.");
+            self.error(tr!("eng.no_host"));
             return;
         }
         let profile = match settings.mode {
@@ -495,7 +574,7 @@ impl Engine {
                         t.shutdown();
                     }
                     self.want_link = false;
-                    self.error("Für den WireGuard-Modus muss zuerst ein Profil importiert und ausgewählt werden.");
+                    self.error(tr!("eng.no_wg_profile"));
                     return;
                 }
                 Err(e) => {
@@ -503,7 +582,7 @@ impl Engine {
                         t.shutdown();
                     }
                     self.want_link = false;
-                    self.error(format!("WireGuard-Profil „{}“ ist nicht lesbar: {e}", settings.wg_profile));
+                    self.error(tr!("eng.wg_unreadable", settings.wg_profile, e));
                     return;
                 }
             },
@@ -552,7 +631,7 @@ impl Engine {
     fn drop_session(&mut self) {
         self.snap.telemetry = Arc::default();
         if let Some(upload) = self.snap.upload.take() {
-            self.error(format!("Hochladen von „{}“ abgebrochen: Verbindung getrennt.", upload.file_name));
+            self.error(tr!("eng.upload_aborted", upload.file_name));
         }
         self.uploads.clear();
     }
@@ -593,6 +672,12 @@ impl Engine {
             Internal::ConfPicked(Ok(None)) => {}
             Internal::ConfPicked(Err(e)) => self.error(e),
 
+            Internal::LangPicked(Ok(Some(lang))) => {
+                self.import_language(&lang.name, &lang.text);
+            }
+            Internal::LangPicked(Ok(None)) => {}
+            Internal::LangPicked(Err(e)) => self.error(e),
+
             Internal::GcodePicked { result: Ok(Some(file)), start_print } => self.upload(file, start_print),
             Internal::GcodePicked { result: Ok(None), .. } => {}
             Internal::GcodePicked { result: Err(e), .. } => self.error(e),
@@ -630,7 +715,7 @@ impl Engine {
                             } else {
                                 format!("{} ({})", printer.name, printer.host)
                             };
-                            self.notice(NoticeLevel::Success, format!("Drucker gefunden: {label}"));
+                            self.notice(NoticeLevel::Success, tr!("eng.printer_found", label));
                             self.save_settings(settings);
                             if self.link.is_none() {
                                 self.start_link();
@@ -653,9 +738,7 @@ impl Engine {
                             self.snap.discovery = Discovery::Finished(Arc::new(found));
                             self.save_settings(settings);
                             if !auto.silent_empty {
-                                self.error(format!(
-                                    "Drucker {host_ip} gefunden, aber Moonraker verweigert den Zugriff (API-Schlüssel eintragen oder Subnetz in moonraker.conf unter trusted_clients freigeben)."
-                                ));
+                                self.error(tr!("eng.printer_needs_auth", host_ip));
                             }
                         }
                         (Ok(found), Some(auto)) if found.is_empty() && auto.silent_empty => {
@@ -664,18 +747,16 @@ impl Engine {
                         (Ok(found), Some(_)) if found.is_empty() => {
                             let port = self.snap.settings.port;
                             let msg = if self.snap.tunnel.state == core_types::TunnelState::Up {
-                                format!(
-                                    "WireGuard-Tunnel steht, aber im Heimnetz antwortet kein Drucker auf Port {port}. Ist der Drucker eingeschaltet? Unten kann die IP auch manuell eingetragen werden."
-                                )
+                                tr!("eng.wg_up_no_printer", port)
                             } else {
-                                "Kein Drucker gefunden. Bitte prüfen, ob der Drucker eingeschaltet und erreichbar ist.".to_owned()
+                                tr!("eng.no_printer_found")
                             };
                             self.snap.discovery = Discovery::Finished(Arc::new(found));
                             self.error(msg);
                         }
                         (Ok(found), Some(_)) => {
                             self.snap.discovery = Discovery::Finished(Arc::new(found));
-                            self.notice(NoticeLevel::Info, "Mehrere Drucker gefunden – bitte den gewünschten Drucker antippen.");
+                            self.notice(NoticeLevel::Info, tr!("eng.multiple_printers"));
                         }
                         (Ok(found), None) => {
                             self.snap.discovery = Discovery::Finished(Arc::new(found));
@@ -723,12 +804,9 @@ impl Engine {
                                 s.wg_profile = profile.clone();
                                 self.save_settings(s);
                             }
-                            let ep_label = if endpoint.is_empty() { "Server".to_owned() } else { endpoint.clone() };
+                            let ep_label = if endpoint.is_empty() { tr!("conn.wg_server_fallback") } else { endpoint.clone() };
                             self.snap.wg_check = WgCheckState::Ok { profile: profile.clone(), endpoint, rtt_ms };
-                            self.notice(
-                                NoticeLevel::Success,
-                                format!("WireGuard „{profile}“ verbunden ({ep_label}, {rtt_ms} ms)."),
-                            );
+                            self.notice(NoticeLevel::Success, tr!("eng.wg_check_ok", profile, ep_label, rtt_ms));
                         }
                         Err(e) => {
                             if self.link.is_none() && self.standby_tunnel.is_none() {
@@ -757,8 +835,8 @@ impl Engine {
                 }
             }
 
-            Internal::EmergencyStop(Ok(())) => self.notice(NoticeLevel::Success, "NOT-AUS ausgelöst – Klipper ist gestoppt."),
-            Internal::EmergencyStop(Err(e)) => self.error(format!("NOT-AUS FEHLGESCHLAGEN: {e}. Drucker am Netzschalter ausschalten!")),
+            Internal::EmergencyStop(Ok(())) => self.notice(NoticeLevel::Success, tr!("eng.estop_ok")),
+            Internal::EmergencyStop(Err(e)) => self.error(tr!("eng.estop_failed", e)),
         }
     }
 
@@ -797,8 +875,8 @@ impl Engine {
                     self.uploads.swap_remove(i);
                 }
                 match result {
-                    Ok(()) => self.notice(NoticeLevel::Success, format!("„{file_name}“ wurde hochgeladen.")),
-                    Err(e) => self.error(format!("Hochladen von „{file_name}“ fehlgeschlagen: {e}")),
+                    Ok(()) => self.notice(NoticeLevel::Success, tr!("eng.upload_ok", file_name)),
+                    Err(e) => self.error(tr!("eng.upload_failed", file_name, e)),
                 }
             }
             MoonrakerEvent::CommandFailed { command, error } => self.error(format!("{command}: {error}")),
@@ -814,7 +892,7 @@ impl Engine {
             self.snap.upload = Some(UploadProgress { file_name: name.clone(), sent: 0, total });
             self.uploads.push((name, file));
         } else {
-            self.error(format!("„{name}“ wurde nicht hochgeladen: keine Verbindung zum Drucker."));
+            self.error(tr!("eng.upload_no_conn", name));
         }
     }
 
@@ -837,6 +915,13 @@ impl Engine {
         self.snap.webcam_error = None;
         let config = MoonrakerConfig::from(&self.snap.settings);
         let url = self.snap.settings.webcam_url.clone();
+        let max_fps = self.snap.settings.webcam_max_fps;
+        let snapshot_url = self
+            .snap
+            .webcams
+            .iter()
+            .find(|w| w.stream_url == url && !w.snapshot_url.is_empty())
+            .map(|w| w.snapshot_url.clone());
         let frames = self.webcam_tx.clone();
         let internal = self.internal_tx.clone();
         let generation = self.generation;
@@ -845,8 +930,16 @@ impl Engine {
         self.webcam = Some(AbortOnDrop(tokio::spawn(async move {
             let stream = async {
                 loop {
-                    let result = moonraker_client::run_mjpeg(connector.clone(), &config, &url, frames.clone()).await;
-                    let error = result.err().map_or_else(|| "Der Webcam-Stream wurde beendet.".to_owned(), |e| e.to_string());
+                    let result = moonraker_client::run_mjpeg_limited(
+                        connector.clone(),
+                        &config,
+                        &url,
+                        snapshot_url.as_deref(),
+                        max_fps,
+                        frames.clone(),
+                    )
+                    .await;
+                    let error = result.err().map_or_else(|| tr!("eng.webcam_ended"), |e| e.to_string());
                     let _ = internal.send(Internal::WebcamError(generation, Some(error)));
                     tokio::time::sleep(Duration::from_secs(3)).await;
                 }
@@ -926,9 +1019,7 @@ impl Engine {
         }
         let hosts = self.platform.lan_hosts();
         if hosts.is_empty() {
-            self.snap.discovery = Discovery::Failed(
-                "Die Suche im WLAN geht nur bei aktiver WLAN-Verbindung. Von unterwegs „WireGuard (App-Tunnel)“ wählen.".to_owned(),
-            );
+            self.snap.discovery = Discovery::Failed(tr!("eng.wifi_required"));
             return;
         }
         self.discovery_generation += 1;
@@ -950,23 +1041,19 @@ impl Engine {
         } else if self.snap.profiles.len() == 1 {
             self.snap.profiles[0].name.clone()
         } else {
-            self.snap.discovery = Discovery::Failed(
-                "Bitte unten zuerst ein WireGuard-Profil importieren und auswählen.".to_owned(),
-            );
+            self.snap.discovery = Discovery::Failed(tr!("eng.import_wg_first"));
             return;
         };
         let profile = match self.profiles.load(&profile_name) {
             Ok(p) => p,
             Err(e) => {
-                self.snap.discovery = Discovery::Failed(format!("WireGuard-Profil „{profile_name}“ ist nicht lesbar: {e}"));
+                self.snap.discovery = Discovery::Failed(tr!("eng.wg_unreadable", profile_name, e));
                 return;
             }
         };
         let groups = crate::netinfo::tunnel_host_groups(&profile, &self.snap.settings.host);
         if groups.is_empty() {
-            self.snap.discovery = Discovery::Failed(
-                "Das WireGuard-Profil erlaubt keinen Zugriff auf ein privates Heimnetz (AllowedIPs prüfen).".to_owned(),
-            );
+            self.snap.discovery = Discovery::Failed(tr!("eng.wg_no_private_net"));
             return;
         }
         // Laufenden Tunnel mit demselben Profil wiederverwenden (sonst konkurrieren zwei Sockets mit demselben Schlüssel).
@@ -1010,12 +1097,12 @@ impl Engine {
         let profile = match wg_config::parse_conf(&self.profiles.unique_name(name), text) {
             Ok(profile) => profile,
             Err(e) => {
-                self.error(format!("Keine gültige WireGuard-Konfiguration: {e}"));
+                self.error(tr!("eng.invalid_wg_conf", e));
                 return false;
             }
         };
         if let Err(e) = self.profiles.save(&profile) {
-            self.error(format!("Profil konnte nicht gespeichert werden: {e}"));
+            self.error(tr!("eng.profile_save_failed", e));
             return false;
         }
         self.reload_profiles();
@@ -1034,13 +1121,13 @@ impl Engine {
             }
             self.save_settings(settings);
         }
-        self.notice(NoticeLevel::Success, format!("WireGuard-Profil „{}“ importiert.", profile.name));
+        self.notice(NoticeLevel::Success, tr!("eng.profile_imported", profile.name));
         true
     }
 
     fn delete_profile(&mut self, name: &str) {
         if let Err(e) = self.profiles.delete(name) {
-            self.error(format!("Profil konnte nicht gelöscht werden: {e}"));
+            self.error(tr!("eng.profile_delete_failed", e));
         }
         self.reload_profiles();
         if self.snap.settings.wg_profile == name {
@@ -1066,14 +1153,14 @@ impl Engine {
         } else if let Some(first) = self.snap.profiles.first() {
             first.name.clone()
         } else {
-            self.error("Bitte zuerst ein WireGuard-Profil hinzufügen.");
+            self.error(tr!("eng.add_wg_first"));
             return;
         };
 
         let profile = match self.profiles.load(&profile_name) {
             Ok(p) => p,
             Err(e) => {
-                let msg = format!("WireGuard-Profil „{profile_name}“ ist nicht lesbar: {e}");
+                let msg = tr!("eng.wg_unreadable", profile_name, e);
                 self.snap.wg_check = WgCheckState::Failed { profile: profile_name, error: msg.clone() };
                 self.error(msg);
                 return;
@@ -1265,9 +1352,7 @@ impl Engine {
                 changed = true;
             } else if waiting > PERMISSION_SETTLE && self.platform.has_focus() {
                 // Der Systemdialog ist wieder zu (oder wurde gar nicht erst angezeigt): abgelehnt.
-                self.stop_scan(ScanState::Failed(
-                    "Keine Kamerafreigabe. Sie lässt sich in den Android-Einstellungen unter Apps → KlipTunnel → Berechtigungen erteilen.".into(),
-                ));
+                self.stop_scan(ScanState::Failed(tr!("eng.no_camera_perm")));
                 changed = true;
             }
         }
@@ -1291,7 +1376,7 @@ async fn check_wg_connection(
         .peers
         .iter()
         .find_map(|p| p.endpoint.clone())
-        .unwrap_or_else(|| "Gegenstelle".to_owned());
+        .unwrap_or_else(|| tr!("eng.peer_fallback"));
     let started = Instant::now();
     let (tunnel, owned) = match existing_link {
         Some(t) => {
@@ -1317,15 +1402,15 @@ async fn check_wg_connection(
                     }
                 }
                 core_types::TunnelState::Failed(why) => {
-                    return Err(format!("WireGuard-Verbindung zu {configured_ep} fehlgeschlagen: {why}"));
+                    return Err(tr!("eng.wg_conn_failed", configured_ep, why));
                 }
                 core_types::TunnelState::Down => {
-                    return Err("WireGuard-Tunnel wurde beendet.".to_owned());
+                    return Err(tr!("eng.wg_tunnel_ended"));
                 }
                 core_types::TunnelState::Handshaking => {}
             }
             if status.changed().await.is_err() {
-                return Err("WireGuard-Tunnel wurde beendet.".to_owned());
+                return Err(tr!("eng.wg_tunnel_ended"));
             }
         }
     })
@@ -1347,13 +1432,9 @@ async fn check_wg_connection(
                 tunnel.shutdown();
             }
             let msg = if in_wifi {
-                format!(
-                    "Keine Antwort vom WireGuard-Server {configured_ep} (Zeitüberschreitung). Hinweis: Dieses Smartphone ist gerade mit einem WLAN verbunden – viele Router (z. B. UniFi) blockieren WireGuard aus dem eigenen Heim-WLAN. Bitte WLAN am Handy kurz ausschalten und über Mobilfunk erneut prüfen."
-                )
+                tr!("eng.wg_timeout_wifi", configured_ep)
             } else {
-                format!(
-                    "Keine Antwort vom WireGuard-Server {configured_ep} (Zeitüberschreitung). Bitte prüfen: 1. Hat das Smartphone Internetempfang? 2. Stimmt die öffentliche IP/Domain und UDP-Portfreigabe am Router? 3. Ist dieser WireGuard-Zugang im Router aktiv?"
-                )
+                tr!("eng.wg_timeout_mobile", configured_ep)
             };
             Err(msg)
         }
@@ -1390,11 +1471,11 @@ async fn discover_over_tunnel(
             }
             match cur.state {
                 core_types::TunnelState::Up => return Ok(()),
-                core_types::TunnelState::Failed(why) => return Err(format!("WireGuard-Tunnel fehlgeschlagen: {why}")),
-                core_types::TunnelState::Down => return Err("WireGuard-Tunnel wurde beendet.".to_owned()),
+                core_types::TunnelState::Failed(why) => return Err(tr!("eng.wg_tunnel_failed", why)),
+                core_types::TunnelState::Down => return Err(tr!("eng.wg_tunnel_ended")),
                 core_types::TunnelState::Handshaking => {
                     if status.changed().await.is_err() {
-                        return Err("WireGuard-Tunnel wurde beendet.".to_owned());
+                        return Err(tr!("eng.wg_tunnel_ended"));
                     }
                 }
             }
@@ -1405,10 +1486,7 @@ async fn discover_over_tunnel(
     let handshake_ok = match wait_handshake {
         Ok(Ok(())) => Ok(()),
         Ok(Err(e)) => Err(e),
-        Err(_) => Err(
-            "WireGuard-Tunnel antwortet nicht. Im eigenen Heim-WLAN bitte „Direkt (LAN)“ wählen; von unterwegs Endpunkt und Schlüssel prüfen."
-                .to_owned(),
-        ),
+        Err(_) => Err(tr!("eng.wg_no_reply")),
     };
     if let Err(e) = handshake_ok {
         if owned {
@@ -1422,12 +1500,7 @@ async fn discover_over_tunnel(
             if !found.is_empty() {
                 return (Ok(found), None);
             }
-            return (
-                Err(format!(
-                    "Weder der WireGuard-Server noch ein Drucker im aktuellen WLAN (Port {port}) hat geantwortet. Ist der Drucker eingeschaltet?"
-                )),
-                None,
-            );
+            return (Err(tr!("eng.neither_wg_nor_lan", port)), None);
         }
         return (Err(e), None);
     }

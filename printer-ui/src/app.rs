@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use core_types::{
-    AppCommand, AppSnapshot, ConnectionMode, KlippyState, LinkState, Notice, NoticeLevel, PrintState, PrinterCommand, ScanState,
-    Settings, TunnelState, UiBridge,
+    i18n, tr, AppCommand, AppSnapshot, ConnectionMode, KlippyState, LinkState, Notice, NoticeLevel, PrintState, PrinterCommand,
+    ScanState, Settings, TunnelState, UiBridge,
 };
 use egui::{
     pos2, vec2, Align, Align2, CentralPanel, Color32, Context, Event, Frame, Id, Key, Order, Panel, Rect,
@@ -27,11 +27,11 @@ pub(crate) enum Tab {
 
 impl Tab {
     const ALL: [(Tab, &'static str, Icon); 5] = [
-        (Tab::Dashboard, "Dashboard", Icon::Dashboard),
-        (Tab::Webcam, "Webcam", Icon::Camera),
-        (Tab::Console, "Konsole", Icon::Console),
-        (Tab::Files, "Dateien", Icon::Files),
-        (Tab::Connection, "Verbindung", Icon::Link),
+        (Tab::Dashboard, "tab.dashboard", Icon::Dashboard),
+        (Tab::Webcam, "tab.webcam", Icon::Camera),
+        (Tab::Console, "tab.console", Icon::Console),
+        (Tab::Files, "tab.files", Icon::Files),
+        (Tab::Connection, "tab.connection", Icon::Link),
     ];
 }
 
@@ -135,6 +135,11 @@ impl PrinterApp {
         let ctx = &root.ctx().clone();
         let now = ctx.input(|i| i.time);
         self.sync(now);
+        let lang = i18n::Lang::resolve(&self.settings().language, self.snap.custom_lang.as_ref());
+        i18n::scope(&lang, || self.ui_scoped(root, ctx, now));
+    }
+
+    fn ui_scoped(&mut self, root: &mut Ui, ctx: &Context, now: f64) {
         self.handle_back(ctx);
         self.kb.begin(ctx);
 
@@ -272,28 +277,30 @@ impl PrinterApp {
     // ───────────── Kopfleiste und Navigation ─────────────
 
     fn status_line(&self) -> (String, Color32) {
+        let l = i18n::current();
         let t = &self.snap.telemetry;
         match &self.snap.link {
-            LinkState::Disconnected => ("Getrennt".to_owned(), theme::WEAK),
-            LinkState::Connecting => ("Verbinde …".to_owned(), theme::WARN),
-            LinkState::Retrying { attempt, .. } => (format!("Keine Verbindung, Versuch {attempt}"), theme::DANGER_TEXT),
+            LinkState::Disconnected => (l.get("status.disconnected").to_owned(), theme::WEAK),
+            LinkState::Connecting => (l.get("status.connecting").to_owned(), theme::WARN),
+            LinkState::Retrying { attempt, .. } => (tr!("status.retrying", attempt), theme::DANGER_TEXT),
             LinkState::Connected => match t.klippy {
                 KlippyState::Ready => match t.job.state {
-                    PrintState::Printing => (format!("Druckt · {} %", fmt::num(t.job.progress * 100.0, 0)), theme::OK),
-                    PrintState::Paused => (format!("Pausiert · {} %", fmt::num(t.job.progress * 100.0, 0)), theme::WARN),
-                    _ => ("Bereit".to_owned(), theme::OK),
+                    PrintState::Printing => (tr!("status.printing_pct", fmt::num(t.job.progress * 100.0, 0)), theme::OK),
+                    PrintState::Paused => (tr!("status.paused_pct", fmt::num(t.job.progress * 100.0, 0)), theme::WARN),
+                    _ => (l.get("status.ready").to_owned(), theme::OK),
                 },
-                KlippyState::Startup => ("Klipper startet …".to_owned(), theme::WARN),
-                KlippyState::Shutdown => ("Klipper: Notabschaltung".to_owned(), theme::DANGER_TEXT),
-                KlippyState::Error => ("Klipper: Fehler".to_owned(), theme::DANGER_TEXT),
-                KlippyState::Disconnected => ("Klipper nicht verbunden".to_owned(), theme::DANGER_TEXT),
-                KlippyState::Unknown => ("Verbunden, warte auf Klipper …".to_owned(), theme::WARN),
+                KlippyState::Startup => (l.get("status.klipper_startup").to_owned(), theme::WARN),
+                KlippyState::Shutdown => (l.get("status.klipper_shutdown").to_owned(), theme::DANGER_TEXT),
+                KlippyState::Error => (l.get("status.klipper_error").to_owned(), theme::DANGER_TEXT),
+                KlippyState::Disconnected => (l.get("status.klipper_disconnected").to_owned(), theme::DANGER_TEXT),
+                KlippyState::Unknown => (l.get("status.klipper_waiting").to_owned(), theme::WARN),
             },
         }
     }
 
     fn header(&mut self, ui: &mut Ui, r: Rect) {
         const STOP_W: f32 = 112.0;
+        let l = i18n::current();
         let (status, color) = self.status_line();
         let name = match self.snap.telemetry.hostname.as_str() {
             "" if self.snap.settings.host.trim().is_empty() => "KlipTunnel".to_owned(),
@@ -303,13 +310,13 @@ impl PrinterApp {
         let show_wg_mode =
             self.snap.settings.mode == ConnectionMode::WireGuard || self.conn.mode() == ConnectionMode::WireGuard;
         let wg_badge = match &self.snap.tunnel.state {
-            TunnelState::Up => Some(("WG aktiv", theme::OK, theme::OK_BG)),
-            TunnelState::Handshaking => Some(("WG …", theme::WARN, theme::WARN_BG)),
-            TunnelState::Failed(_) => Some(("WG Fehler", theme::DANGER_TEXT, theme::DANGER_BG)),
+            TunnelState::Up => Some((l.get("header.wg_up"), theme::OK, theme::OK_BG)),
+            TunnelState::Handshaking => Some((l.get("header.wg_handshaking"), theme::WARN, theme::WARN_BG)),
+            TunnelState::Failed(_) => Some((l.get("header.wg_failed"), theme::DANGER_TEXT, theme::DANGER_BG)),
             TunnelState::Down if self.snap.settings.mode == ConnectionMode::WireGuard && self.connected() => {
-                Some(("Heim-WLAN", theme::OK, theme::OK_BG))
+                Some((l.get("header.home_wifi"), theme::OK, theme::OK_BG))
             }
-            TunnelState::Down if show_wg_mode => Some(("WG aus", theme::WEAK, theme::SURFACE)),
+            TunnelState::Down if show_wg_mode => Some((l.get("header.wg_down"), theme::WEAK, theme::SURFACE)),
             TunnelState::Down => None,
         };
         let badge_w = wg_badge
@@ -324,7 +331,7 @@ impl PrinterApp {
         ui.painter().galley(pos2(r.left() + 24.0, r.center().y + 2.0), sub, color);
         let status_rect = Rect::from_min_size(r.min, vec2(text_w + 24.0, r.height()));
         ui.interact(status_rect, ui.scope_id().with("status"), Sense::hover())
-            .widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Status: {status}")));
+            .widget_info(|| WidgetInfo::labeled(Role::Label, true, tr!("header.status_a11y", status)));
 
         if let Some((label, fg, bg)) = wg_badge {
             let b_rect = Rect::from_min_size(
@@ -341,9 +348,10 @@ impl PrinterApp {
                 .widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("WireGuard: {label}")));
         }
 
+        let estop_text = l.get("header.estop");
         let rect = Rect::from_min_max(pos2(r.right() - STOP_W, r.top() + 5.0), pos2(r.right(), r.bottom() - 5.0));
         let resp = ui.interact(rect, ui.scope_id().with("not-aus"), Sense::click());
-        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "NOT-AUS"));
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, estop_text));
         let fill = if resp.is_pointer_button_down_on() {
             Color32::from_rgb(238, 62, 70)
         } else if resp.hovered() {
@@ -358,7 +366,7 @@ impl PrinterApp {
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 175, 175, 105)),
             StrokeKind::Inside,
         );
-        theme::text_bold_at(ui, rect.center(), Align2::CENTER_CENTER, "NOT-AUS", 16.5, Color32::WHITE);
+        theme::text_bold_at(ui, rect.center(), Align2::CENTER_CENTER, estop_text, 16.5, Color32::WHITE);
         if resp.clicked() {
             self.kb.close(ui.ctx());
             self.emergency = true;
@@ -366,10 +374,12 @@ impl PrinterApp {
         }
     }
 
-    fn nav_item(&mut self, ui: &mut Ui, rect: Rect, side: bool, (tab, label, icon): (Tab, &str, Icon)) {
-        let resp = ui.interact(rect, Id::unique(("nav", label)), Sense::click());
+    fn nav_item(&mut self, ui: &mut Ui, rect: Rect, side: bool, (tab, key, icon): (Tab, &str, Icon)) {
+        let l = i18n::current();
+        let label = l.get(key);
+        let resp = ui.interact(rect, Id::unique(("nav", key)), Sense::click());
         let selected = self.tab == tab;
-        resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, format!("Reiter {label}")));
+        resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, tr!("nav.tab_a11y", label)));
         let color = if selected { theme::ACCENT_TEXT } else { theme::WEAK };
         let p = ui.painter();
         let icon_center = rect.center() - vec2(0.0, 9.0);
@@ -454,30 +464,25 @@ impl PrinterApp {
     // ───────────── NOT-AUS und Meldungen ─────────────
 
     fn emergency_dialog(&mut self, ctx: &Context, area: (Rect, Rect)) {
+        let l = i18n::current();
         let mut close = false;
         let connected = self.connected();
         // Neben den Dialog tippen schließt hier bewusst nicht: ein hastiger Doppeltipp soll ihn nicht wieder wegwischen.
         theme::dialog(ctx, "notaus", area, Order::Tooltip, 460.0, |ui| {
             ui.vertical_centered(|ui| {
-                ui.label(theme::bold("Drucker sofort stoppen?", 21.0));
+                ui.label(theme::bold(l.get("estop.title"), 21.0));
             });
-            ui.label(
-                egui::RichText::new("Heizungen und Motoren werden abgeschaltet, ein laufender Druck ist verloren.").color(theme::WEAK),
-            );
+            ui.label(egui::RichText::new(l.get("estop.body")).color(theme::WEAK));
             if !connected {
-                theme::hint(
-                    ui,
-                    "Keine Verbindung zum Drucker: Der Befehl kommt wahrscheinlich nicht an. Im Notfall am Gerät ausschalten!",
-                    theme::WARN,
-                );
+                theme::hint(ui, l.get("estop.disconnected_warn"), theme::WARN);
             }
             ui.add_space(6.0);
             let w = ui.available_width();
-            if ui.add(Btn::new("JETZT STOPPEN").danger().width(w).height(82.0).size(22.0)).clicked() {
+            if ui.add(Btn::new(l.get("estop.confirm")).danger().width(w).height(82.0).size(22.0)).clicked() {
                 self.bridge.printer(PrinterCommand::EmergencyStop);
                 close = true;
             }
-            if ui.add(Btn::new("Zurück, nicht stoppen").width(w).height(54.0)).clicked() {
+            if ui.add(Btn::new(l.get("estop.cancel")).width(w).height(54.0)).clicked() {
                 close = true;
             }
         });
@@ -529,7 +534,7 @@ impl PrinterApp {
                         }
                     }
                     if hidden > 0 {
-                        let text = if hidden == 1 { "1 weitere Meldung".to_owned() } else { format!("{hidden} weitere Meldungen") };
+                        let text = if hidden == 1 { tr!("notice.one_more") } else { tr!("notice.many_more", hidden) };
                         let (r, _) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
                         let pill = Rect::from_center_size(r.center(), vec2(170.0, 22.0));
                         ui.painter().rect_filled(pill, 11.0, theme::BAR);
@@ -577,9 +582,10 @@ fn notice(ui: &mut Ui, n: &Notice, width: f32, max_height: f32, copied: bool) ->
     let bar = Rect::from_min_size(outer.min + vec2(6.0, 9.0), vec2(3.5, outer.height() - 18.0));
     p.rect_filled(bar, 2.0, accent);
 
+    let l = i18n::current();
     let head = Rect::from_min_size(outer.min, vec2(width, text_h));
     let resp = ui.interact(head, ui.scope_id().with(("meldung", n.id)), Sense::click());
-    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Meldung: {}", n.text)));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr!("notice.a11y", n.text)));
     let y = head.center().y - galley.size().y / 2.0;
     ui.painter().galley(pos2(head.left() + 18.0, y), galley, theme::TEXT);
     let x = Rect::from_center_size(pos2(head.right() - 22.0, head.center().y), vec2(16.0, 16.0));
@@ -590,7 +596,7 @@ fn notice(ui: &mut Ui, n: &Notice, width: f32, max_height: f32, copied: bool) ->
             pos2(outer.left() + 18.0, outer.bottom() - copy_h - 8.0),
             pos2(outer.right() - 12.0, outer.bottom() - 8.0),
         );
-        let label = if copied { "Kopiert" } else { "Fehler kopieren" };
+        let label = if copied { l.get("notice.copied") } else { l.get("notice.copy_error") };
         let clicked = theme::place(ui, btn_rect, |ui| {
             let mut b = Btn::new(label).width(btn_rect.width()).height(copy_h).size(14.0);
             if copied {

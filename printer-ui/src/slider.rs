@@ -1,5 +1,6 @@
 //! Schieber für Geschwindigkeit, Fluss und Lüfter.
 
+use core_types::tr;
 use egui::{pos2, vec2, Align, Event, Rect, Sense, TouchPhase, Ui, WidgetInfo};
 
 use crate::icons::Icon;
@@ -35,8 +36,8 @@ pub struct Slider {
     pending: Option<Pending>,
 }
 
-pub struct Spec {
-    pub label: &'static str,
+pub struct Spec<'a> {
+    pub label: &'a str,
     pub min: f64,
     pub max: f64,
     pub step: f64,
@@ -44,7 +45,7 @@ pub struct Spec {
 
 impl Slider {
     /// Zeigt den Schieber; gibt einen Wert zurück, wenn er gesendet werden soll (beim Loslassen).
-    pub fn show(&mut self, ui: &mut Ui, spec: &Spec, current: f64, enabled: bool) -> Option<f64> {
+    pub fn show(&mut self, ui: &mut Ui, spec: &Spec<'_>, current: f64, enabled: bool) -> Option<f64> {
         let now = ui.input(|i| i.time);
         if let Some(p) = self.pending {
             let reached = (current - p.value).abs() < 0.6;
@@ -78,13 +79,13 @@ impl Slider {
                     let next = if dir > 0.0 { (base / spec.step + 1e-6).floor() + 1.0 } else { (base / spec.step - 1e-6).ceil() - 1.0 };
                     (next * spec.step).clamp(spec.min, spec.max)
                 };
-                if ui.add(Btn::icon_only(Icon::Minus, format!("{} verringern", spec.label))).clicked() {
+                if ui.add(Btn::icon_only(Icon::Minus, tr!("slider.decrease_a11y", spec.label))).clicked() {
                     send = Some(step(-1.0));
                 }
                 let w = (ui.available_width() - TOUCH - GAP).max(40.0);
                 let (rect, resp) = ui.allocate_exact_size(vec2(w, TOUCH), Sense::drag());
                 resp.widget_info(|| WidgetInfo::slider(ui.is_enabled(), shown, spec.label));
-                if ui.add(Btn::icon_only(Icon::Plus, format!("{} erhöhen", spec.label))).clicked() {
+                if ui.add(Btn::icon_only(Icon::Plus, tr!("slider.increase_a11y", spec.label))).clicked() {
                     send = Some(step(1.0));
                 }
 

@@ -37,8 +37,13 @@ fn bounds(h: &H, role: Role, label: &str) -> Rect {
 fn content_bottom(h: &H) -> f32 {
     let top = |l: &str| h.query_by_label(l).map(|n| n.rect().top());
     // Oberste Tastenreihe: „Fertig“ steht je nach Tastatur oben oder unten.
-    let keyboard = h.query_all_by_label_contains("Taste ").map(|n| n.rect().top()).reduce(f32::min);
-    keyboard.or(top("Reiter Webcam").filter(|y| *y > 300.0)).unwrap_or(h.ctx.viewport_rect().bottom())
+    let keyboard = h
+        .query_all_by_label_contains("Taste ")
+        .chain(h.query_all_by_label_contains("Key "))
+        .map(|n| n.rect().top())
+        .reduce(f32::min);
+    let nav = top("Reiter Webcam").or_else(|| top("Tab Webcam"));
+    keyboard.or(nav.filter(|y| *y > 300.0)).unwrap_or(h.ctx.viewport_rect().bottom())
 }
 
 /// Rollt wie ein Benutzer, bis das Element im sichtbaren Bereich liegt.
@@ -996,7 +1001,7 @@ fn buttons_are_big_enough_for_fingers() {
     }
 }
 
-/// Jedes Zeichen aus dem Quelltext muss in den eingebauten Schriften vorkommen, sonst erscheint ein Kästchen.
+/// Jedes Zeichen aus dem Quelltext und den Sprachdateien muss in den eingebauten Schriften vorkommen, sonst erscheint ein Kästchen.
 #[test]
 fn all_characters_have_glyphs() {
     let (h, _e) = start(true, snapshot());
@@ -1005,6 +1010,11 @@ fn all_characters_have_glyphs() {
     for f in std::fs::read_dir(dir).unwrap() {
         let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
         for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            chars.extend(line.chars().filter(|c| !c.is_control()));
+        }
+    }
+    for tpl in [core_types::i18n::DE_TEMPLATE, core_types::i18n::EN_TEMPLATE] {
+        for line in tpl.lines().filter(|l| !l.trim_start().starts_with('#')) {
             chars.extend(line.chars().filter(|c| !c.is_control()));
         }
     }
@@ -1097,4 +1107,65 @@ fn standalone_wireguard_connection_check() {
     h.run_steps(3);
     assert!(has_part(&h, "Handshake mit 203.0.113.7:51820 erfolgreich (42 ms)"));
     sends(&mut h, &mut e, "WireGuard trennen", A::DisconnectWg);
+}
+
+#[test]
+fn webcam_fps_limit_is_saved() {
+    let (mut h, mut e) = start(true, snapshot());
+    let base = snapshot().settings;
+    tap(&mut h, TABS[1]);
+    e.drain();
+    sends(&mut h, &mut e, "2", A::SaveSettings(Settings { webcam_max_fps: 2, ..base.clone() }));
+    e.edit(|s| s.settings.webcam_max_fps = 2);
+    h.run_steps(3);
+    assert!(has_part(&h, "Spart Datenvolumen"));
+
+    sends(&mut h, &mut e, "15", A::SaveSettings(Settings { webcam_max_fps: 15, ..base.clone() }));
+    e.edit(|s| s.settings.webcam_max_fps = 15);
+    h.run_steps(3);
+    assert!(!has_part(&h, "Spart Datenvolumen"));
+
+    sends(&mut h, &mut e, "Max", A::SaveSettings(Settings { webcam_max_fps: 0, ..base }));
+}
+
+#[test]
+fn language_switch_custom_translation_and_version() {
+    let (mut h, mut e) = start(true, snapshot());
+    tap(&mut h, TABS[4]);
+    e.drain();
+    reveal(&mut h, Role::Button, "English");
+    assert!(has(&h, &format!("KlipTunnel-Version: {APP_VERSION}")), "App-Version muss sichtbar sein");
+
+    // Umschalten auf Englisch
+    tap(&mut h, "English");
+    let want_en = Settings { language: LANG_EN.into(), ..snapshot().settings };
+    assert_eq!(e.drain(), [A::SaveSettings(want_en.clone())]);
+    e.edit(|s| s.settings = want_en);
+    h.run_steps(4);
+    assert!(has(&h, "E-STOP") && has(&h, "Tab Files") && !has(&h, "NOT-AUS"));
+
+    // Vorlage kopieren & Sprachdatei-Auswahl öffnen
+    tap(&mut h, "Copy template");
+    let cmds = e.drain();
+    assert!(matches!(cmds.as_slice(), [A::ShowInfo(_)]), "{cmds:?}");
+    assert!(e.host.clipboard.lock().unwrap().as_deref().unwrap_or_default().contains("meta.code = en"));
+    sends(&mut h, &mut e, "Load translation file", A::PickLanguageFile);
+
+    // Auf dem Dashboard erscheinen englische Bezeichnungen und Dezimalpunkt 0.1
+    h.get_by_label("Tab Dashboard").click();
+    h.run_steps(4);
+    assert!(has(&h, "Cooldown") && has(&h, "0.1"));
+
+    // Eigene Sprachdatei mit Fallback auf Englisch
+    let (custom, _) = core_types::i18n::Lang::parse_custom("fr", "meta.name = Français\nheader.estop = ARRÊT\ntab.files = Fichiers\n").unwrap();
+    e.edit(|s| {
+        s.custom_lang = Some(custom);
+        s.settings.language = LANG_CUSTOM.into();
+    });
+    h.run_steps(4);
+    assert!(has(&h, "ARRÊT") && has(&h, "Tab Fichiers") && has(&h, "Tab Connection"));
+
+    h.get_by_label("Tab Connection").click();
+    h.run_steps(4);
+    sends(&mut h, &mut e, "Remove custom translation", A::RemoveCustomLanguage);
 }

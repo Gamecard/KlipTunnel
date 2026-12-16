@@ -1,6 +1,6 @@
 //! Reiter „Dashboard“: Auftrag, Temperaturen, Toolhead, Regler.
 
-use core_types::{AppCommand, Axis, KlippyState, LinkState, PrintState, PrinterCommand, TEMP_PRESETS};
+use core_types::{i18n, tr, AppCommand, Axis, KlippyState, LinkState, PrintState, PrinterCommand, TEMP_PRESETS};
 use egui::{vec2, Align, Color32, RichText, Ui};
 
 use crate::app::{PrinterApp, Tab};
@@ -9,8 +9,6 @@ use crate::icons::Icon;
 use crate::slider::{Slider, Spec};
 use crate::theme::{self, Btn, GAP};
 use crate::{chart, fmt};
-
-const STEPS: [(f64, &str); 4] = [(0.1, "0,1"), (1.0, "1"), (10.0, "10"), (50.0, "50")];
 
 pub struct State {
     step: f64,
@@ -57,25 +55,23 @@ impl PrinterApp {
 
     /// Verbindungs- und Klipper-Probleme stehen immer ganz oben.
     fn state_cards(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         match &self.snap.link {
             LinkState::Connected => self.klippy_card(ui),
             LinkState::Connecting => {
                 theme::card(ui, "", |ui| {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new().size(22.0));
-                        ui.label("Verbindung wird aufgebaut …");
+                        ui.label(l.get("dash.connecting"));
                     });
                 });
             }
             link => {
                 let no_host = self.snap.settings.host.trim().is_empty() && matches!(link, LinkState::Disconnected);
                 let (title, text) = match link {
-                    LinkState::Retrying { attempt, error } => (format!("Keine Verbindung (Versuch {attempt})"), error.clone()),
-                    _ if no_host => (
-                        "Kein Drucker eingerichtet".to_owned(),
-                        "Suche deinen Drucker unter Verbindung (im WLAN oder über WireGuard) oder trage seine IP-Adresse ein.".to_owned(),
-                    ),
-                    _ => ("Nicht verbunden".to_owned(), "Die Steuerung ist gesperrt, bis die Verbindung steht.".to_owned()),
+                    LinkState::Retrying { attempt, error } => (tr!("dash.retrying_title", attempt), error.clone()),
+                    _ if no_host => (l.get("dash.no_printer_title").to_owned(), l.get("dash.no_printer_body").to_owned()),
+                    _ => (l.get("dash.disconnected_title").to_owned(), l.get("dash.disconnected_body").to_owned()),
                 };
                 let retrying = matches!(link, LinkState::Retrying { .. });
                 let mut go = false;
@@ -84,22 +80,22 @@ impl PrinterApp {
                 theme::card_colored(ui, &title, theme::WARN, theme::WARN, |ui| {
                     ui.label(text);
                     if stale {
-                        ui.label(theme::small("Unten steht der letzte bekannte Stand."));
+                        ui.label(theme::small(l.get("dash.last_known_state")));
                     }
                     if no_host {
                         theme::row(ui, 2, |ui, i, w| {
                             if i == 0 {
-                                go = ui.add(Btn::new("Einstellungen").width(w)).clicked();
+                                go = ui.add(Btn::new(l.get("dash.btn_settings")).width(w)).clicked();
                             } else {
-                                connect = ui.add(Btn::new("Suchen & verbinden").primary().rows(2).width(w)).clicked();
+                                connect = ui.add(Btn::new(l.get("dash.btn_find_connect")).primary().rows(2).width(w)).clicked();
                             }
                         });
                     } else {
                         theme::row(ui, 2, |ui, i, w| {
                             if i == 0 {
-                                go = ui.add(Btn::new("Einstellungen").width(w)).clicked();
+                                go = ui.add(Btn::new(l.get("dash.btn_settings")).width(w)).clicked();
                             } else {
-                                let label = if retrying { "Jetzt versuchen" } else { "Verbinden" };
+                                let label = if retrying { l.get("dash.btn_retry_now") } else { l.get("dash.btn_connect") };
                                 connect = ui.add(Btn::new(label).primary().width(w)).clicked();
                             }
                         });
@@ -116,19 +112,20 @@ impl PrinterApp {
     }
 
     fn klippy_card(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let t = self.snap.telemetry.clone();
         let msg = fmt::reflow(&t.klippy_message);
         let (title, line, fallback, restart) = match t.klippy {
             KlippyState::Ready | KlippyState::Unknown => return,
-            KlippyState::Startup => ("Klipper startet …", theme::WARN, "Bitte einen Moment warten.", false),
+            KlippyState::Startup => (l.get("klippy.startup_title"), theme::WARN, l.get("klippy.startup_body"), false),
             KlippyState::Disconnected => (
-                "Klipper nicht erreichbar",
+                l.get("klippy.unreachable_title"),
                 theme::DANGER_TEXT,
-                "Moonraker läuft, hat aber keine Verbindung zum Klipper-Dienst.",
+                l.get("klippy.unreachable_body"),
                 false,
             ),
-            KlippyState::Shutdown => ("Klipper hat abgeschaltet", theme::DANGER_TEXT, "Klipper nennt keinen Grund.", true),
-            KlippyState::Error => ("Klipper meldet einen Fehler", theme::DANGER_TEXT, "Klipper nennt keinen Grund.", true),
+            KlippyState::Shutdown => (l.get("klippy.shutdown_title"), theme::DANGER_TEXT, l.get("klippy.no_reason"), true),
+            KlippyState::Error => (l.get("klippy.error_title"), theme::DANGER_TEXT, l.get("klippy.no_reason"), true),
         };
         theme::card_colored(ui, title, line, line, |ui| {
             let text = if msg.is_empty() { fallback } else { &msg };
@@ -144,15 +141,16 @@ impl PrinterApp {
 
     /// Neustart-Tasten; bei aktivem Auftrag mit Rückfrage.
     pub(crate) fn restart_buttons(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let enabled = self.connected();
         let mut chosen = None;
         let items = [
-            ("Firmware-Neustart", PrinterCommand::FirmwareRestart),
-            ("Klipper-Neustart", PrinterCommand::KlipperRestart),
+            (l.get("klippy.firmware_restart"), PrinterCommand::FirmwareRestart),
+            (l.get("klippy.klipper_restart"), PrinterCommand::KlipperRestart),
         ];
         theme::row(ui, 2, |ui, i, w| {
             if ui.add_enabled(enabled, Btn::new(items[i].0).width(w).rows(2).height(50.0)).clicked() {
-                chosen = Some(items[i].clone());
+                chosen = Some((items[i].0.to_owned(), items[i].1.clone()));
             }
         });
         if let Some((label, command)) = chosen {
@@ -161,8 +159,8 @@ impl PrinterApp {
                 self.confirm_danger(
                     ui.ctx(),
                     &format!("{label}?"),
-                    "Ein Druckauftrag ist aktiv. Der Neustart bricht ihn ab und schaltet die Heizungen aus.".to_owned(),
-                    "Neu starten",
+                    l.get("klippy.restart_confirm_body").to_owned(),
+                    l.get("klippy.restart_confirm_btn"),
                     Guard::Connected,
                     vec![command],
                 );
@@ -175,17 +173,18 @@ impl PrinterApp {
     // ───────────── Druckauftrag ─────────────
 
     fn job_card(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let t = self.snap.telemetry.clone();
         let job = &t.job;
         let ready = self.ready();
-        theme::card(ui, "Druckauftrag", |ui| {
+        theme::card(ui, l.get("job.card_title"), |ui| {
             if !t.display_message.is_empty() {
                 ui.label(RichText::new(&t.display_message).color(theme::ACCENT_TEXT));
             }
             if job.filename.is_empty() && !job.state.is_active() {
-                theme::empty(ui, "Kein Druckauftrag geladen");
+                theme::empty(ui, l.get("job.empty"));
                 let w = ui.available_width();
-                if ui.add(Btn::new("Datei auswählen").icon(Icon::Files).width(w)).clicked() {
+                if ui.add(Btn::new(l.get("job.select_file")).icon(Icon::Files).width(w)).clicked() {
                     self.go(Tab::Files);
                 }
                 return;
@@ -193,15 +192,15 @@ impl PrinterApp {
             // Nach einer Klipper-Abschaltung meldet Moonraker den Auftrag noch als laufend.
             let halted = job.state.is_active() && matches!(t.klippy, KlippyState::Shutdown | KlippyState::Error);
             let (state, color, pill_bg) = match job.state {
-                _ if halted => ("Unterbrochen", theme::DANGER_TEXT, theme::DANGER_BG),
-                PrintState::Standby => ("Bereit", theme::WEAK, theme::SURFACE),
-                PrintState::Printing => ("Druckt", theme::OK, theme::OK_BG),
-                PrintState::Paused => ("Pausiert", theme::WARN, theme::WARN_BG),
-                PrintState::Complete => ("Fertig", theme::OK, theme::OK_BG),
-                PrintState::Cancelled => ("Abgebrochen", theme::WARN, theme::WARN_BG),
-                PrintState::Error => ("Fehler", theme::DANGER_TEXT, theme::DANGER_BG),
+                _ if halted => (l.get("job.state_halted"), theme::DANGER_TEXT, theme::DANGER_BG),
+                PrintState::Standby => (l.get("job.state_standby"), theme::WEAK, theme::SURFACE),
+                PrintState::Printing => (l.get("job.state_printing"), theme::OK, theme::OK_BG),
+                PrintState::Paused => (l.get("job.state_paused"), theme::WARN, theme::WARN_BG),
+                PrintState::Complete => (l.get("job.state_complete"), theme::OK, theme::OK_BG),
+                PrintState::Cancelled => (l.get("job.state_cancelled"), theme::WARN, theme::WARN_BG),
+                PrintState::Error => (l.get("job.state_error"), theme::DANGER_TEXT, theme::DANGER_BG),
             };
-            let name = if job.filename.is_empty() { "Druck ohne Datei" } else { &job.filename };
+            let name = if job.filename.is_empty() { l.get("job.no_filename") } else { &job.filename };
             let galley = theme::layout_semibold(ui, name, 15.0, theme::TEXT, ui.available_width(), 3, Align::Min);
             ui.label(galley);
             let fraction = if job.state == PrintState::Complete { 1.0 } else { job.progress.clamp(0.0, 1.0) };
@@ -231,8 +230,8 @@ impl PrinterApp {
             let remaining = job.remaining.filter(|_| job.state.is_active() && !halted);
             let w = ((ui.available_width() - GAP) / 2.0).floor().max(40.0);
             ui.horizontal(|ui| {
-                theme::stat(ui, w, "Schicht", &layer);
-                theme::stat(ui, w, "Verstrichen", &fmt::duration(job.total_duration));
+                theme::stat(ui, w, l.get("job.layer"), &layer);
+                theme::stat(ui, w, l.get("job.elapsed"), &fmt::duration(job.total_duration));
             });
             if job.state.is_active() {
                 let eta = match remaining {
@@ -240,30 +239,30 @@ impl PrinterApp {
                     _ => "–".to_owned(),
                 };
                 ui.horizontal(|ui| {
-                    theme::stat(ui, w, "Restzeit", &remaining.map_or("–".to_owned(), fmt::duration));
-                    theme::stat(ui, w, "Voraussichtlich fertig", &eta);
+                    theme::stat(ui, w, l.get("job.remaining"), &remaining.map_or("–".to_owned(), fmt::duration));
+                    theme::stat(ui, w, l.get("job.eta"), &eta);
                 });
             }
 
             if job.state.is_active() {
                 theme::row(ui, 2, |ui, i, w| match (i, job.state) {
                     (0, PrintState::Paused) => {
-                        if ui.add_enabled(ready, Btn::new("Fortsetzen").icon(Icon::Play).primary().width(w).height(50.0)).clicked() {
+                        if ui.add_enabled(ready, Btn::new(l.get("job.resume")).icon(Icon::Play).primary().width(w).height(50.0)).clicked() {
                             self.bridge.printer(PrinterCommand::PrintResume);
                         }
                     }
                     (0, _) => {
-                        if ui.add_enabled(ready, Btn::new("Pause").icon(Icon::Pause).width(w).height(50.0)).clicked() {
+                        if ui.add_enabled(ready, Btn::new(l.get("job.pause")).icon(Icon::Pause).width(w).height(50.0)).clicked() {
                             self.bridge.printer(PrinterCommand::PrintPause);
                         }
                     }
                     _ => {
-                        if ui.add_enabled(ready, Btn::new("Abbrechen").icon(Icon::Stop).tint(theme::DANGER).width(w).height(50.0)).clicked() {
+                        if ui.add_enabled(ready, Btn::new(l.get("job.cancel")).icon(Icon::Stop).tint(theme::DANGER).width(w).height(50.0)).clicked() {
                             self.confirm_danger(
                                 ui.ctx(),
-                                "Druck abbrechen?",
-                                format!("„{name}“ wird beendet und lässt sich nicht fortsetzen."),
-                                "Druck abbrechen",
+                                l.get("job.cancel_title"),
+                                tr!("job.cancel_body", name),
+                                l.get("job.cancel_btn"),
                                 Guard::JobActive,
                                 vec![AppCommand::Printer(PrinterCommand::PrintCancel)],
                             );
@@ -272,7 +271,7 @@ impl PrinterApp {
                 });
             } else if !job.filename.is_empty() {
                 let w = ui.available_width();
-                let label = if job.state == PrintState::Standby { "Drucken" } else { "Erneut drucken" };
+                let label = if job.state == PrintState::Standby { l.get("job.print") } else { l.get("job.reprint") };
                 if ui.add_enabled(ready, Btn::new(label).icon(Icon::Play).width(w)).clicked() {
                     self.ask_print(ui.ctx(), &job.filename);
                 }
@@ -281,11 +280,12 @@ impl PrinterApp {
     }
 
     pub(crate) fn ask_print(&mut self, ctx: &egui::Context, path: &str) {
+        let l = i18n::current();
         self.confirm(
             ctx,
-            "Druck starten?",
-            format!("{path}\n\nIst das Druckbett frei?"),
-            "Druck starten",
+            l.get("job.start_title"),
+            tr!("job.start_body", path),
+            l.get("job.start_btn"),
             Guard::Idle,
             vec![AppCommand::Printer(PrinterCommand::PrintStart(path.to_owned()))],
         );
@@ -294,9 +294,10 @@ impl PrinterApp {
     // ───────────── Temperaturen ─────────────
 
     fn temps_card(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let t = self.snap.telemetry.clone();
         let ready = self.ready();
-        theme::card(ui, "Temperaturen", |ui| {
+        theme::card(ui, l.get("temp.card_title"), |ui| {
             for (kind, heater, color) in
                 [(HeaterKind::Extruder, t.extruder, theme::EXTRUDER), (HeaterKind::Bed, t.heater_bed, theme::BED)]
             {
@@ -314,7 +315,8 @@ impl PrinterApp {
                             let rest = (ui.available_width() - target_w - GAP).max(40.0);
                             let (rect, _) = ui.allocate_exact_size(vec2(rest, 48.0), egui::Sense::hover());
                             let p = ui.painter();
-                            let name = theme::layout(ui, kind.name(), 12.5, theme::WEAK, rest, 1, Align::Min);
+                            let kind_name = kind.name();
+                            let name = theme::layout(ui, &kind_name, 12.5, theme::WEAK, rest, 1, Align::Min);
                             p.galley(rect.min + vec2(0.0, 1.0), name.clone(), theme::WEAK);
                             if let Some(h) = heater.filter(|h| self.connected() && h.power > 0.01) {
                                 let pwr = format!("{} %", fmt::num((h.power * 100.0).clamp(0.0, 100.0), 0));
@@ -323,8 +325,8 @@ impl PrinterApp {
                                     theme::text_semibold_at(ui, egui::pos2(x_pwr, rect.top() + 1.0), egui::Align2::LEFT_TOP, &pwr, 11.5, color);
                                 }
                             }
-                            let missing = if self.connected() { "nicht vorhanden" } else { "–" };
-                            let value = heater.map_or(missing.to_owned(), |h| format!("{} °C", fmt::num(h.temperature, 1)));
+                            let missing = if self.connected() { l.get("temp.missing") } else { "–" };
+                            let value = heater.map_or_else(|| missing.to_owned(), |h| format!("{} °C", fmt::num(h.temperature, 1)));
                             let size = if heater.is_some() { 21.5 } else { 14.5 };
                             let val_col = if self.connected() { theme::TEXT } else { theme::WEAK };
                             let value = theme::layout_bold(ui, &value, size, val_col, rest, 1, Align::Min);
@@ -339,8 +341,12 @@ impl PrinterApp {
                                 }
                             }
                             let target = heater.map_or(0.0, |h| h.target);
-                            let text = if target > 0.0 { format!("{} °C", fmt::num_short(target, 1)) } else { "Aus".to_owned() };
-                            let mut btn = Btn::new(&text).sub("Soll").width(target_w).height(48.0).label(format!("Soll {}", kind.name()));
+                            let text = if target > 0.0 { format!("{} °C", fmt::num_short(target, 1)) } else { l.get("temp.off").to_owned() };
+                            let mut btn = Btn::new(&text)
+                                .sub(l.get("temp.target_sub"))
+                                .width(target_w)
+                                .height(48.0)
+                                .label(tr!("temp.target_a11y", kind_name));
                             if target > 0.0 && self.connected() {
                                 btn = btn.tint(color);
                             }
@@ -361,15 +367,24 @@ impl PrinterApp {
                     let i = start + i;
                     let Some(p) = TEMP_PRESETS.get(i) else {
                         if i == TEMP_PRESETS.len()
-                            && ui.add_enabled(ready, Btn::new("Abkühlen").sub("alles aus").tint(theme::BED).width(w).height(50.0)).clicked()
+                            && ui
+                                .add_enabled(
+                                    ready,
+                                    Btn::new(l.get("temp.cooldown"))
+                                        .sub(l.get("temp.cooldown_sub"))
+                                        .tint(theme::BED)
+                                        .width(w)
+                                        .height(50.0),
+                                )
+                                .clicked()
                         {
-                            chosen = Some(("Abkühlen".to_owned(), PrinterCommand::Cooldown));
+                            chosen = Some((l.get("temp.cooldown").to_owned(), PrinterCommand::Cooldown));
                         }
                         return;
                     };
                     let sub = format!("{} / {} °C", fmt::num(p.extruder, 0), fmt::num(p.bed, 0));
                     if ui.add_enabled(ready, Btn::new(p.name).sub(sub).width(w).height(50.0)).clicked() {
-                        chosen = Some((format!("Vorgabe {}", p.name), PrinterCommand::ApplyPreset(*p)));
+                        chosen = Some((tr!("temp.preset_name", p.name), PrinterCommand::ApplyPreset(*p)));
                     }
                 });
             }
@@ -377,9 +392,9 @@ impl PrinterApp {
                 if self.job_active() {
                     self.confirm_danger(
                         ui.ctx(),
-                        &format!("{name} trotz Druck?"),
-                        "Ein Druckauftrag ist aktiv. Andere Temperaturen können den Druck ruinieren.".to_owned(),
-                        "Trotzdem setzen",
+                        &tr!("temp.override_title", name),
+                        l.get("temp.override_body").to_owned(),
+                        l.get("temp.override_btn"),
                         Guard::Ready,
                         vec![AppCommand::Printer(command)],
                     );
@@ -393,12 +408,13 @@ impl PrinterApp {
     // ───────────── Toolhead ─────────────
 
     fn toolhead_card(&mut self, ui: &mut Ui) {
+        let l = i18n::current();
         let t = self.snap.telemetry.clone();
         let th = &t.toolhead;
         let state = t.job.state;
         let can_home = self.ready() && !state.is_active();
         let can_jog = self.ready() && state != PrintState::Printing;
-        theme::card(ui, "Toolhead", |ui| {
+        theme::card(ui, l.get("tool.card_title"), |ui| {
             let w = ((ui.available_width() - 2.0 * GAP) / 3.0).floor().max(40.0);
             ui.horizontal(|ui| {
                 for axis in Axis::ALL {
@@ -409,29 +425,32 @@ impl PrinterApp {
                         Axis::Y => theme::OK,
                         Axis::Z => theme::BED,
                     };
-                    theme::stat_colored(ui, w, &format!("{} in mm", axis.letter()), &value, Some(accent));
+                    theme::stat_colored(ui, w, &tr!("tool.axis_mm", axis.letter()), &value, Some(accent));
                 }
             });
 
             let missing: Vec<String> =
                 Axis::ALL.iter().filter(|a| !th.is_homed(**a)).map(|a| a.letter().to_string()).collect();
             if !self.ready() {
-                theme::hint(ui, "Gesperrt, solange Klipper nicht bereit ist.", theme::WARN);
+                theme::hint(ui, l.get("tool.locked_not_ready"), theme::WARN);
             } else if state == PrintState::Printing {
-                theme::hint(ui, "Während des Drucks sind Verfahren und Referenzieren gesperrt.", theme::WARN);
+                theme::hint(ui, l.get("tool.locked_printing"), theme::WARN);
             } else if state == PrintState::Paused {
-                theme::hint(ui, "Druck pausiert: Verfahren ist möglich, Referenzieren gesperrt.", theme::WARN);
+                theme::hint(ui, l.get("tool.locked_paused"), theme::WARN);
             } else if !missing.is_empty() {
-                theme::hint(ui, &format!("Nicht referenziert: {}. Vor dem Verfahren Home ausführen.", missing.join(", ")), theme::WARN);
+                theme::hint(ui, &tr!("tool.unhomed_hint", missing.join(", ")), theme::WARN);
             }
 
-            ui.label(theme::small("Referenzieren (Home)"));
+            ui.label(theme::small(l.get("tool.home_label")));
             theme::row(ui, 4, |ui, i, w| {
                 let (btn, command) = match i {
-                    0 => (Btn::new("Alle").label("Home alle"), PrinterCommand::HomeAll),
+                    0 => (Btn::new(l.get("tool.home_all")).label(l.get("tool.home_all_a11y")), PrinterCommand::HomeAll),
                     _ => {
                         let axis = Axis::ALL[i - 1];
-                        (Btn::new(["X", "Y", "Z"][i - 1]).label(format!("Home {}", axis.letter())), PrinterCommand::Home(axis))
+                        (
+                            Btn::new(["X", "Y", "Z"][i - 1]).label(tr!("tool.home_axis_a11y", axis.letter())),
+                            PrinterCommand::Home(axis),
+                        )
                     }
                 };
                 if ui.add_enabled(can_home, btn.width(w).height(50.0)).clicked() {
@@ -439,8 +458,10 @@ impl PrinterApp {
                 }
             });
 
-            ui.label(theme::small("Schrittweite in mm"));
-            theme::segments(ui, &mut self.dash.step, &STEPS);
+            ui.label(theme::small(l.get("tool.step_label")));
+            let s01 = fmt::num_short(0.1, 1);
+            let steps = [(0.1, s01.as_str()), (1.0, "1"), (10.0, "10"), (50.0, "50")];
+            theme::segments(ui, &mut self.dash.step, &steps);
             let step = self.dash.step;
 
             // Kreuz links, Z rechts davon
@@ -468,7 +489,11 @@ impl PrinterApp {
                 let enabled = can_jog && th.is_homed(axis);
                 theme::place(ui, rect, |ui| {
                     let btn = Btn::new(text).icon(icon).width(rect.width()).height(rect.height()).size(17.0);
-                    let label = format!("{} {}", axis.letter(), if sign > 0.0 { "plus" } else { "minus" });
+                    let label = if sign > 0.0 {
+                        tr!("tool.jog_plus_a11y", axis.letter())
+                    } else {
+                        tr!("tool.jog_minus_a11y", axis.letter())
+                    };
                     if ui.add_enabled(enabled, btn.label(label)).clicked() {
                         self.bridge.printer(PrinterCommand::Jog { axis, distance: sign * step });
                     }
@@ -484,24 +509,25 @@ impl PrinterApp {
     // ───────────── Regler ─────────────
 
     fn factors_card(&mut self, ui: &mut Ui) {
-        const SPEED: Spec = Spec { label: "Geschwindigkeit", min: 10.0, max: 200.0, step: 5.0 };
-        const FLOW: Spec = Spec { label: "Fluss", min: 50.0, max: 150.0, step: 1.0 };
-        const FAN: Spec = Spec { label: "Bauteillüfter", min: 0.0, max: 100.0, step: 5.0 };
+        let l = i18n::current();
+        let speed_spec = Spec { label: l.get("factor.speed"), min: 10.0, max: 200.0, step: 5.0 };
+        let flow_spec = Spec { label: l.get("factor.flow"), min: 50.0, max: 150.0, step: 1.0 };
+        let fan_spec = Spec { label: l.get("factor.fan"), min: 0.0, max: 100.0, step: 5.0 };
         let t = self.snap.telemetry.clone();
         let ready = self.ready();
-        theme::card(ui, "Regler", |ui| {
+        theme::card(ui, l.get("factor.card_title"), |ui| {
             ui.spacing_mut().item_spacing.y = 10.0;
-            if let Some(v) = self.dash.speed.show(ui, &SPEED, t.gcode_move.speed_factor * 100.0, ready) {
+            if let Some(v) = self.dash.speed.show(ui, &speed_spec, t.gcode_move.speed_factor * 100.0, ready) {
                 self.bridge.printer(PrinterCommand::SetSpeedPercent(v));
             }
-            if let Some(v) = self.dash.flow.show(ui, &FLOW, t.gcode_move.extrude_factor * 100.0, ready) {
+            if let Some(v) = self.dash.flow.show(ui, &flow_spec, t.gcode_move.extrude_factor * 100.0, ready) {
                 self.bridge.printer(PrinterCommand::SetFlowPercent(v));
             }
-            if let Some(v) = self.dash.fan.show(ui, &FAN, t.fan.unwrap_or(0.0) * 100.0, ready && t.fan.is_some()) {
+            if let Some(v) = self.dash.fan.show(ui, &fan_spec, t.fan.unwrap_or(0.0) * 100.0, ready && t.fan.is_some()) {
                 self.bridge.printer(PrinterCommand::SetFanPercent(v));
             }
             if ready && t.fan.is_none() {
-                ui.label(theme::small("Der Drucker meldet keinen Bauteillüfter."));
+                ui.label(theme::small(l.get("factor.no_fan")));
             }
         });
     }

@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use core_types::VideoFrame;
+use core_types::{i18n, tr, VideoFrame};
 use egui::{pos2, vec2, Color32, ColorImage, Context, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui};
 
 use crate::app::PrinterApp;
@@ -159,8 +159,9 @@ impl PrinterApp {
     }
 
     fn picture(&mut self, ui: &mut Ui, size: egui::Vec2, now: f64, opened: f64) {
+        let l = i18n::current();
         let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Webcam-Bild"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, l.get("cam.image_a11y")));
         ui.painter().rect_filled(rect, 12.0, Color32::BLACK);
         let s = self.settings();
         let (fh, fv) = (s.webcam_flip_h, s.webcam_flip_v);
@@ -171,11 +172,11 @@ impl PrinterApp {
         let message = if let Some(e) = &self.snap.webcam_error {
             Some((e.clone(), theme::DANGER_TEXT))
         } else if !self.connected() {
-            Some(("Keine Verbindung zum Drucker".to_owned(), theme::WARN))
+            Some((l.get("cam.not_connected").to_owned(), theme::WARN))
         } else if self.settings().webcam_url.trim().is_empty() {
-            Some(("Keine Webcam-URL eingetragen (Reiter Verbindung)".to_owned(), theme::WARN))
+            Some((l.get("cam.no_url").to_owned(), theme::WARN))
         } else if has_picture && idle > 5.0 {
-            Some((format!("Keine neuen Bilder seit {}", fmt::duration(idle)), theme::WARN))
+            Some((tr!("cam.stalled", fmt::duration(idle)), theme::WARN))
         } else {
             None
         };
@@ -189,46 +190,54 @@ impl PrinterApp {
         } else if !has_picture {
             let spinner = Rect::from_center_size(rect.center() - vec2(0.0, 16.0), vec2(32.0, 32.0));
             theme::place(ui, spinner, |ui| ui.add(egui::Spinner::new().size(32.0)));
-            theme::text_at(ui, rect.center() + vec2(0.0, 22.0), egui::Align2::CENTER_CENTER, "Warte auf das erste Bild …", 14.0, theme::WEAK);
+            theme::text_at(ui, rect.center() + vec2(0.0, 22.0), egui::Align2::CENTER_CENTER, l.get("cam.waiting"), 14.0, theme::WEAK);
         }
     }
 
     fn webcam_controls(&mut self, ui: &mut Ui, now: f64) {
+        let l = i18n::current();
         let mut settings = self.settings().clone();
         let before = settings.clone();
         theme::card(ui, "", |ui| {
             let (w, h) = self.cam.texture.size;
             let (info, live_col) = if w == 0 {
-                ("Kein Bild".to_owned(), theme::WEAK)
+                (l.get("cam.no_image").to_owned(), theme::WEAK)
             } else {
-                (format!("{} Bilder/s · {w} × {h}", fmt::num(self.cam.fps(now), 1)), theme::OK)
+                (tr!("cam.fps_info", fmt::num(self.cam.fps(now), 1), w, h), theme::OK)
             };
             ui.horizontal(|ui| {
                 theme::dot(ui, live_col);
                 ui.label(theme::semibold(info, 14.0).color(if w == 0 { theme::WEAK } else { theme::TEXT }));
             });
-            ui.label(theme::small("Bild spiegeln"));
+
+            ui.label(theme::small(l.get("cam.fps_limit_label")));
+            let max_lbl = l.get("cam.fps_max");
+            let fps_options: [(u8, &str); 5] = [(1, "1"), (2, "2"), (5, "5"), (15, "15"), (0, max_lbl)];
+            theme::segments(ui, &mut settings.webcam_max_fps, &fps_options);
+            if (1..=5).contains(&settings.webcam_max_fps) {
+                ui.label(theme::small(l.get("cam.fps_saving_hint")).color(theme::OK));
+            }
+
+            ui.label(theme::small(l.get("cam.flip_label")));
             theme::row(ui, 2, |ui, i, w| {
-                let (text, flag) = match i {
-                    0 => ("Horizontal", &mut settings.webcam_flip_h),
-                    _ => ("Vertikal", &mut settings.webcam_flip_v),
+                let (text, a11y, flag) = match i {
+                    0 => (l.get("cam.flip_h"), l.get("cam.flip_h_a11y"), &mut settings.webcam_flip_h),
+                    _ => (l.get("cam.flip_v"), l.get("cam.flip_v_a11y"), &mut settings.webcam_flip_v),
                 };
-                if ui.add(Btn::new(text).width(w).selected(*flag).label(format!("Spiegeln {}", text.to_lowercase()))).clicked() {
+                if ui.add(Btn::new(text).width(w).selected(*flag).label(a11y)).clicked() {
                     *flag = !*flag;
                 }
             });
         });
         let webcams = self.snap.webcams.clone();
-        theme::card(ui, "Kameras", |ui| {
+        theme::card(ui, l.get("cam.cameras_title"), |ui| {
             if webcams.is_empty() {
-                ui.label(
-                    RichText::new("Der Drucker meldet keine Kameras. Die URL lässt sich im Reiter Verbindung eintragen.").color(theme::WEAK),
-                );
+                ui.label(RichText::new(l.get("cam.no_cameras")).color(theme::WEAK));
             }
             for cam in webcams.iter() {
                 let selected = cam.stream_url == settings.webcam_url;
                 let w = ui.available_width();
-                let name = if cam.name.is_empty() { "Ohne Namen" } else { &cam.name };
+                let name = if cam.name.is_empty() { l.get("cam.unnamed") } else { &cam.name };
                 let mut btn = Btn::new(name).sub(&cam.stream_url).left().width(w).height(54.0).selected(selected);
                 if selected {
                     btn = btn.icon(Icon::Check);

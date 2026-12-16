@@ -511,7 +511,8 @@ pub fn stat(ui: &mut Ui, width: f32, label: &str, value: &str) {
 
 /// Kennzahl-Kachel mit optionalem farbigem Akzentstreifen links.
 pub fn stat_colored(ui: &mut Ui, width: f32, label: &str, value: &str, accent: Option<Color32>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 52.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 52.0), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{label}: {value}")));
     let p = ui.painter();
     p.rect_filled(rect, 10.0, SURFACE);
     p.rect_stroke(rect, 10.0, Stroke::new(1.0_f32, LINE), StrokeKind::Inside);

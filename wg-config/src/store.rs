@@ -10,7 +10,7 @@ use std::{
 };
 
 use core_types::{Settings, WgProfile};
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::conf::{floor_char_boundary, sanitize_profile_name, MAX_NAME_BYTES};
 
@@ -185,6 +185,46 @@ impl SettingsStore {
 
     pub fn save(&self, settings: &Settings) -> Result<(), StoreError> {
         write_json(&self.path, settings)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredTranslation {
+    pub name: String,
+    pub text: String,
+}
+
+/// Eigene Sprachdatei unter `<dir>/config/custom_lang.json`.
+#[derive(Clone, Debug)]
+pub struct TranslationStore {
+    path: PathBuf,
+}
+
+impl TranslationStore {
+    pub fn new(dir: impl AsRef<Path>) -> Self {
+        Self { path: dir.as_ref().join("config").join("custom_lang.json") }
+    }
+
+    pub fn load(&self) -> Option<StoredTranslation> {
+        match read_json(&self.path) {
+            Ok(v) => Some(v),
+            Err(StoreError::NotFound) => None,
+            Err(e) => {
+                log::warn!("Eigene Sprachdatei nicht lesbar: {e}");
+                None
+            }
+        }
+    }
+
+    pub fn save(&self, translation: &StoredTranslation) -> Result<(), StoreError> {
+        write_json(&self.path, translation)
+    }
+
+    pub fn delete(&self) -> Result<(), StoreError> {
+        let _guard = write_lock();
+        remove_if_exists(&temp_path(&self.path))?;
+        remove_if_exists(&self.path)?;
+        Ok(())
     }
 }
 
@@ -396,5 +436,13 @@ mod tests {
         fs::write(&store.path, b"kaputt").unwrap();
         assert!(matches!(store.try_load(), Err(StoreError::Damaged)));
         assert_eq!(store.load(), Settings::default());
+
+        let tstore = TranslationStore::new(tmp.path());
+        assert_eq!(tstore.load(), None);
+        let tr = StoredTranslation { name: "Français".into(), text: "tab.files = Fichiers\n".into() };
+        tstore.save(&tr).unwrap();
+        assert_eq!(tstore.load(), Some(tr));
+        tstore.delete().unwrap();
+        assert_eq!(tstore.load(), None);
     }
 }

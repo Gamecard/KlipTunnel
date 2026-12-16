@@ -25,8 +25,12 @@ pub struct Settings {
     pub webcam_url: String,
     pub webcam_flip_h: bool,
     pub webcam_flip_v: bool,
+    /// Maximale Bildrate der Webcam in Bildern/s (0 = unbegrenzt)
+    pub webcam_max_fps: u8,
     /// Name des aktiven WireGuard-Profils, leer = keins
     pub wg_profile: String,
+    /// Sprachcode (`"de"`, `"en"` oder `"custom"`)
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -39,7 +43,9 @@ impl Default for Settings {
             webcam_url: "/webcam/?action=stream".to_owned(),
             webcam_flip_h: false,
             webcam_flip_v: false,
+            webcam_max_fps: 0,
             wg_profile: String::new(),
+            language: crate::LANG_DE.to_owned(),
         }
     }
 }
@@ -81,6 +87,8 @@ pub struct WebcamInfo {
     pub name: String,
     /// Absolut oder relativ, wie in [`Settings::webcam_url`]
     pub stream_url: String,
+    /// Optionale Einzelbild-Adresse laut Moonraker (für datensparende niedrige Bildraten)
+    pub snapshot_url: String,
     pub flip_h: bool,
     pub flip_v: bool,
 }
@@ -181,6 +189,14 @@ pub enum AppCommand {
     ClearDiscovery,
     /// Systemauswahl für eine G-Code-Datei öffnen und hochladen
     PickGcodeUpload { start_print: bool },
+    /// Systemauswahl für eine benutzerdefinierte Sprachdatei (.lang, .txt, .ini, .toml) öffnen
+    PickLanguageFile,
+    /// Eigene Sprachdatei direkt aus Text übernehmen
+    ImportLanguageText { name: String, text: String },
+    /// Gespeicherte eigene Sprachdatei löschen
+    RemoveCustomLanguage,
+    /// Kurzen Hinweis in der Oberfläche einblenden
+    ShowInfo(String),
     ClearConsole,
     DismissNotice(u64),
     /// Android-Lifecycle
@@ -285,6 +301,7 @@ pub struct AppSnapshot {
     pub discovery: Discovery,
     pub wg_check: WgCheckState,
     pub notices: Arc<Vec<Notice>>,
+    pub custom_lang: Option<Arc<crate::i18n::Lang>>,
 }
 
 /// Systemränder (Statusleiste, Navigationsleiste, Kameraausschnitt) in physischen Pixeln.

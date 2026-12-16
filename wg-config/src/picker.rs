@@ -30,10 +30,22 @@ pub const CONF_EXTENSIONS: [&str; 2] = ["conf", "txt"];
 /// Echte Konfigurationen haben wenige hundert Byte.
 pub const MAX_CONF_BYTES: u64 = 64 * 1024;
 
+/// Endungen für benutzerdefinierte Sprachdateien.
+pub const LANG_EXTENSIONS: [&str; 4] = ["lang", "txt", "ini", "toml"];
+pub const MAX_LANG_BYTES: u64 = 256 * 1024;
+
 /// Gewählte WireGuard-Konfigurationsdatei
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickedConf {
     /// Dateiname ohne Endung, als Vorschlag für den Profilnamen
+    pub name: String,
+    pub text: String,
+}
+
+/// Gewählte Sprachdatei
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickedLang {
+    /// Dateiname ohne Endung, als Fallback für den Sprachnamen
     pub name: String,
     pub text: String,
 }
@@ -84,6 +96,14 @@ pub fn pick_conf_file(cb: impl FnOnce(Result<Option<PickedConf>, String>) + Send
     #[cfg(not(target_os = "android"))]
     let dialog = dialog.add_filter("WireGuard", &CONF_EXTENSIONS);
     launch(|dialog, done| dialog.pick_file(done), dialog, read_conf, cb);
+}
+
+/// Öffnet die Dateiauswahl für eine benutzerdefinierte Sprachdatei, `None` bei Abbruch.
+pub fn pick_lang_file(cb: impl FnOnce(Result<Option<PickedLang>, String>) + Send + 'static) {
+    let dialog = FileDialog::new().set_start_location(StartLocation::Downloads);
+    #[cfg(not(target_os = "android"))]
+    let dialog = dialog.add_filter("Translation", &LANG_EXTENSIONS);
+    launch(|dialog, done| dialog.pick_file(done), dialog, read_lang, cb);
 }
 
 /// Öffnet die Dateiauswahl für G-Code, `None` bei Abbruch.
@@ -213,6 +233,29 @@ fn read_conf(file: PickedFile) -> Result<PickedConf, String> {
     let text = String::from_utf8(bytes).map_err(|_| format!("„{file_name}“ ist keine Textdatei"))?;
     let name = Path::new(&file_name).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
     Ok(PickedConf { name, text: text.trim_start_matches('\u{feff}').to_owned() })
+}
+
+fn read_lang(file: PickedFile) -> Result<PickedLang, String> {
+    let file_name = shown_name(&file);
+    let too_large = || format!("„{file_name}“ ist zu groß für eine Sprachdatei");
+    let ext = Path::new(&file_name).extension().and_then(|e| e.to_str()).unwrap_or_default();
+    if !is_plain_file_name(&file_name) || !LANG_EXTENSIONS.iter().any(|c| c.eq_ignore_ascii_case(ext)) {
+        return Err(format!("„{file_name}“ ist keine Sprachdatei (.lang, .txt, .ini, .toml)"));
+    }
+    if file.size().is_some_and(|s| s > MAX_LANG_BYTES) {
+        return Err(too_large());
+    }
+    let local = to_local(file)?;
+    let mut bytes = Vec::new();
+    File::open(local.path())
+        .and_then(|f| f.take(MAX_LANG_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("Die Datei konnte nicht gelesen werden: {e}"))?;
+    if bytes.len() as u64 > MAX_LANG_BYTES {
+        return Err(too_large());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| format!("„{file_name}“ ist keine UTF-8-Textdatei"))?;
+    let name = Path::new(&file_name).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
+    Ok(PickedLang { name, text: text.trim_start_matches('\u{feff}').to_owned() })
 }
 
 /// Dateiname, wie ihn das System anzeigt, ohne Pfadanteile.

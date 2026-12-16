@@ -4,26 +4,32 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::time::SystemTime;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeDelta, Weekday};
-use core_types::DEFAULT_MOONRAKER_PORT;
+use core_types::{i18n, tr, DEFAULT_MOONRAKER_PORT};
 
-/// Feste Nachkommastellen mit Dezimalkomma.
+/// Feste Nachkommastellen mit sprachabhängigem Dezimaltrennzeichen.
 pub fn num(value: f64, decimals: usize) -> String {
     if !value.is_finite() {
         return "–".to_owned();
     }
-    let s = format!("{value:.decimals$}").replace('.', ",");
-    // „-0,0“ entsteht beim Runden kleiner negativer Werte.
+    let sep = i18n::current().decimal_sep();
+    let s = if sep == '.' {
+        format!("{value:.decimals$}")
+    } else {
+        format!("{value:.decimals$}").replace('.', &sep.to_string())
+    };
+    // „-0,0“ bzw. „-0.0“ entsteht beim Runden kleiner negativer Werte.
     match s.strip_prefix('-') {
-        Some(rest) if rest.chars().all(|c| c == '0' || c == ',') => rest.to_owned(),
+        Some(rest) if rest.chars().all(|c| c == '0' || c == sep) => rest.to_owned(),
         _ => s,
     }
 }
 
 /// So kurz wie möglich, höchstens `max_decimals` Nachkommastellen.
 pub fn num_short(value: f64, max_decimals: usize) -> String {
+    let sep = i18n::current().decimal_sep();
     let s = num(value, max_decimals);
-    if s.contains(',') {
-        s.trim_end_matches('0').trim_end_matches(',').to_owned()
+    if s.contains(sep) {
+        s.trim_end_matches('0').trim_end_matches(sep).to_owned()
     } else {
         s
     }
@@ -69,11 +75,17 @@ pub fn duration(secs: f64) -> String {
 
 /// Alter eines Ereignisses, z. B. „vor 12 s“.
 pub fn ago(secs: f64) -> String {
-    format!("vor {}", duration(secs))
+    tr!("fmt.ago", duration(secs))
 }
 
-fn weekday(d: Weekday) -> &'static str {
-    ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][d.num_days_from_monday() as usize]
+fn weekday(d: Weekday) -> String {
+    let l = i18n::current();
+    let idx = d.num_days_from_monday() as usize;
+    l.get("fmt.weekdays")
+        .split(',')
+        .nth(idx)
+        .map(|s| s.trim().to_owned())
+        .unwrap_or_else(|| ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][idx].to_owned())
 }
 
 /// Voraussichtliches Ende in Ortszeit, mit Tagesangabe, wenn es nicht heute ist.
@@ -90,7 +102,7 @@ fn eta_from(now: DateTime<Local>, remaining_secs: f64) -> String {
     let time = end.format("%H:%M");
     match (end.date_naive() - now.date_naive()).num_days() {
         0 => time.to_string(),
-        1 => format!("morgen {time}"),
+        1 => tr!("fmt.tomorrow", time),
         2..=6 => format!("{} {time}", weekday(end.weekday())),
         _ => end.format("%d.%m. %H:%M").to_string(),
     }
@@ -103,12 +115,12 @@ pub fn date(unix: f64) -> String {
         Some(t) => {
             let today: NaiveDate = Local::now().date_naive();
             if t.date_naive() == today {
-                format!("heute {}", t.format("%H:%M"))
+                tr!("fmt.today", t.format("%H:%M"))
             } else {
                 t.format("%d.%m.%Y %H:%M").to_string()
             }
         }
-        None => "Datum unbekannt".to_owned(),
+        None => tr!("fmt.date_unknown"),
     }
 }
 
@@ -136,24 +148,22 @@ pub fn parse_host_port(input: &str) -> Result<(String, Option<u16>), String> {
     let t = input.trim();
     let lower = t.to_ascii_lowercase();
     if lower.starts_with("https://") {
-        return Err("https wird nicht unterstützt. Bitte nur die Adresse eingeben, z. B. 192.168.1.50".to_owned());
+        return Err(tr!("fmt.err_https_host"));
     }
     let t = if lower.starts_with("http://") { &t["http://".len()..] } else { t };
     let t = t.split('/').next().unwrap_or_default();
     if t.is_empty() {
-        return Err("Bitte die IP-Adresse oder den Namen des Druckers eingeben.".to_owned());
+        return Err(tr!("fmt.err_empty_host"));
     }
-    let port_of = |p: &str| {
-        parse_port(p).ok_or_else(|| format!("„{p}“ ist kein gültiger Port (1 bis 65535)."))
-    };
+    let port_of = |p: &str| parse_port(p).ok_or_else(|| tr!("fmt.err_bad_port", p));
 
     if let Some(rest) = t.strip_prefix('[') {
-        let (host, after) = rest.split_once(']').ok_or("Schließende Klammer „]“ der IPv6-Adresse fehlt.")?;
-        host.parse::<Ipv6Addr>().map_err(|_| format!("„{host}“ ist keine gültige IPv6-Adresse."))?;
+        let (host, after) = rest.split_once(']').ok_or_else(|| tr!("fmt.err_ipv6_bracket"))?;
+        host.parse::<Ipv6Addr>().map_err(|_| tr!("fmt.err_bad_ipv6", host))?;
         let port = match after.strip_prefix(':') {
             Some(p) => Some(port_of(p)?),
             None if after.is_empty() => None,
-            None => return Err("Nach „]“ darf nur noch „:Port“ folgen.".to_owned()),
+            None => return Err(tr!("fmt.err_after_bracket")),
         };
         return Ok((host.to_owned(), port));
     }
@@ -165,7 +175,7 @@ pub fn parse_host_port(input: &str) -> Result<(String, Option<u16>), String> {
             (h, Some(port_of(p)?))
         }
         _ => {
-            t.parse::<Ipv6Addr>().map_err(|_| format!("„{t}“ ist keine gültige Adresse."))?;
+            t.parse::<Ipv6Addr>().map_err(|_| tr!("fmt.err_bad_address", t))?;
             return Ok((t.to_owned(), None));
         }
     };
@@ -178,10 +188,10 @@ fn validate_host(host: &str) -> Result<(), String> {
         return Ok(());
     }
     if host.is_empty() {
-        return Err("Vor dem Doppelpunkt fehlt die Adresse.".to_owned());
+        return Err(tr!("fmt.err_missing_host_before_colon"));
     }
     if host.chars().all(|c| c.is_ascii_digit() || c == '.') {
-        return Err(format!("„{host}“ ist keine gültige IP-Adresse."));
+        return Err(tr!("fmt.err_bad_ip", host));
     }
     let label_ok = |l: &str| {
         !l.is_empty()
@@ -193,7 +203,7 @@ fn validate_host(host: &str) -> Result<(), String> {
     if host.len() <= 253 && host.trim_end_matches('.').split('.').all(label_ok) {
         Ok(())
     } else {
-        Err(format!("„{host}“ ist kein gültiger Hostname."))
+        Err(tr!("fmt.err_bad_hostname", host))
     }
 }
 
@@ -215,16 +225,16 @@ pub fn validate_webcam_url(text: &str) -> Result<String, String> {
     let lower = t.to_ascii_lowercase();
     if t.is_empty() || t.starts_with('/') {
         return if t.contains(char::is_whitespace) {
-            Err("Die Webcam-URL darf keine Leerzeichen enthalten.".to_owned())
+            Err(tr!("fmt.err_webcam_spaces"))
         } else {
             Ok(t.to_owned())
         };
     }
     if lower.starts_with("https://") {
-        return Err("https wird für die Webcam nicht unterstützt.".to_owned());
+        return Err(tr!("fmt.err_webcam_https"));
     }
     if !lower.starts_with("http://") || t.len() == "http://".len() || t.contains(char::is_whitespace) {
-        return Err("Die Webcam-URL muss mit „/“ oder „http://“ beginnen.".to_owned());
+        return Err(tr!("fmt.err_webcam_prefix"));
     }
     Ok(t.to_owned())
 }

@@ -1,7 +1,7 @@
 //! Dialoge: Rückfragen, Solltemperatur, Makro-Parameter, WireGuard-Import und QR-Scan.
 
 use core_types::{
-    AppCommand, LinkState, MacroInfo, PrinterCommand, ScanState, WgProfileSummary, MAX_BED_TEMP, MAX_EXTRUDER_TEMP,
+    i18n, tr, AppCommand, LinkState, MacroInfo, PrinterCommand, ScanState, WgProfileSummary, MAX_BED_TEMP, MAX_EXTRUDER_TEMP,
 };
 use egui::{text_edit::TextEditState, vec2, Context, Id, Order, Rect, RichText, Ui};
 
@@ -17,10 +17,10 @@ pub enum HeaterKind {
 }
 
 impl HeaterKind {
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Extruder => "Extruder",
-            Self::Bed => "Heizbett",
+            Self::Extruder => tr!("temp.extruder"),
+            Self::Bed => tr!("temp.bed"),
         }
     }
     fn max(self) -> f64 {
@@ -52,7 +52,7 @@ pub struct Confirm {
     pub title: String,
     pub text: String,
     pub button: String,
-    pub cancel: &'static str,
+    pub cancel: String,
     pub danger: bool,
     pub guard: Guard,
     pub commands: Vec<AppCommand>,
@@ -106,7 +106,7 @@ impl PrinterApp {
                 title: title.to_owned(),
                 text,
                 button: button.to_owned(),
-                cancel: "Zurück",
+                cancel: tr!("dlg.back"),
                 danger: false,
                 guard,
                 commands,
@@ -209,15 +209,16 @@ impl PrinterApp {
     }
 
     fn confirm_ui(&mut self, ui: &mut Ui, c: &Confirm) -> Act {
+        let l = i18n::current();
         title(ui, &c.title);
         ui.label(RichText::new(&c.text).color(theme::WEAK));
         let allowed = self.guard_ok(c.guard);
         if !allowed {
             let why = match c.guard {
-                Guard::Idle if self.ready() => "Es läuft bereits ein Druckauftrag.",
-                Guard::JobActive if self.ready() => "Der Druckauftrag ist schon beendet.",
-                _ if !self.connected() => "Keine Verbindung zum Drucker.",
-                _ => "Klipper ist nicht bereit.",
+                Guard::Idle if self.ready() => l.get("dlg.guard_job_running"),
+                Guard::JobActive if self.ready() => l.get("dlg.guard_job_ended"),
+                _ if !self.connected() => l.get("dlg.guard_disconnected"),
+                _ => l.get("dlg.guard_not_ready"),
             };
             theme::hint(ui, why, theme::WARN);
         }
@@ -225,7 +226,7 @@ impl PrinterApp {
         let mut act = Act::Keep;
         theme::row(ui, 2, |ui, i, w| {
             if i == 0 {
-                if ui.add(Btn::new(c.cancel).width(w).height(54.0)).clicked() {
+                if ui.add(Btn::new(&c.cancel).width(w).height(54.0)).clicked() {
                     act = Act::Close;
                 }
             } else {
@@ -248,15 +249,17 @@ impl PrinterApp {
         error: &mut Option<String>,
         fresh: &mut bool,
     ) -> Act {
+        let l = i18n::current();
+        let heater_name = heater.name();
         if !flat {
-            title(ui, &format!("Solltemperatur {}", heater.name()));
+            title(ui, &tr!("dlg.temp_title", heater_name));
         }
         let id = Id::unique("soll-temperatur");
-        let name = if flat { format!("{}: ", heater.name()) } else { String::new() };
-        let label = format!("{name}Grad Celsius (0 bis {})", fmt::num(heater.max(), 0));
+        let name = if flat { format!("{heater_name}: ") } else { String::new() };
+        let label = tr!("dlg.temp_range", name, fmt::num(heater.max(), 0));
         let ready = self.ready();
         let mut pressed = None;
-        let field = Field::new("soll-temperatur", &label, text, FieldKind::Decimal).hint("z. B. 210");
+        let field = Field::new("soll-temperatur", &label, text, FieldKind::Decimal).hint(l.get("dlg.temp_hint"));
         let resp = if flat {
             // Feld und Tasten nebeneinander, darunter ist kein Platz
             ui.horizontal(|ui| {
@@ -291,7 +294,7 @@ impl PrinterApp {
         let mut act = Act::Keep;
         let mut submit = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if !ready {
-            theme::hint(ui, "Der Drucker ist gerade nicht bereit.", theme::WARN);
+            theme::hint(ui, l.get("dlg.printer_not_ready"), theme::WARN);
         }
         if !flat {
             pressed = temp_buttons(ui, ready);
@@ -306,7 +309,7 @@ impl PrinterApp {
             match fmt::parse_num(text).filter(|t| (0.0..=heater.max()).contains(t)) {
                 Some(t) => act = Act::Send(vec![AppCommand::Printer(heater.command(t))]),
                 None => {
-                    *error = Some(format!("Bitte eine Zahl zwischen 0 und {} eingeben.", fmt::num(heater.max(), 0)));
+                    *error = Some(tr!("dlg.temp_err_range", fmt::num(heater.max(), 0)));
                     // Gleich weitertippen lassen
                     self.kb.focus(ui.ctx(), id);
                 }
@@ -316,12 +319,13 @@ impl PrinterApp {
     }
 
     fn macro_ui(&mut self, ui: &mut Ui, m: &mut MacroForm) -> Act {
+        let l = i18n::current();
         title(ui, &m.info.name);
         if !m.info.description.is_empty() {
             ui.label(RichText::new(&m.info.description).color(theme::WEAK));
         }
         if self.job_active() {
-            theme::hint(ui, "Ein Druckauftrag ist aktiv. Das Makro greift in den laufenden Druck ein.", theme::WARN);
+            theme::hint(ui, l.get("con.run_macro_body"), theme::WARN);
         }
         let per_row = if ui.available_width() > 480.0 { 2 } else { 1 };
         for (line, values) in m.values.chunks_mut(per_row).enumerate() {
@@ -330,7 +334,7 @@ impl PrinterApp {
                 for (i, value) in values.iter_mut().enumerate() {
                     let index = line * per_row + i;
                     let Some((name, default)) = m.info.params.get(index) else { continue };
-                    let hint = if default.is_some() { "" } else { "ohne Vorgabe" };
+                    let hint = if default.is_some() { "" } else { l.get("dlg.macro_no_default") };
                     let field = Field::new(("makro", index), name, value, FieldKind::Gcode).hint(hint);
                     theme::column(ui, vec2(w, 0.0), |ui| self.kb.field(ui, field));
                 }
@@ -361,14 +365,14 @@ impl PrinterApp {
         let mut act = Act::Keep;
         let ok = self.ready() && params.is_ok();
         if !self.ready() {
-            theme::hint(ui, "Der Drucker ist gerade nicht bereit.", theme::WARN);
+            theme::hint(ui, l.get("dlg.printer_not_ready"), theme::WARN);
         }
         theme::row(ui, 2, |ui, i, w| {
             if i == 0 {
-                if ui.add(Btn::new("Zurück").width(w).height(54.0)).clicked() {
+                if ui.add(Btn::new(l.get("dlg.back")).width(w).height(54.0)).clicked() {
                     act = Act::Close;
                 }
-            } else if ui.add_enabled(ok, Btn::new("Ausführen").primary().width(w).height(54.0)).clicked() {
+            } else if ui.add_enabled(ok, Btn::new(l.get("con.run_btn")).primary().width(w).height(54.0)).clicked() {
                 let params = params.clone().unwrap_or_default();
                 act = Act::Send(vec![AppCommand::Printer(PrinterCommand::RunMacro { name: m.info.name.clone(), params })]);
             }
@@ -377,14 +381,15 @@ impl PrinterApp {
     }
 
     fn wg_text_ui(&mut self, ui: &mut Ui, w: &mut WgText) -> Act {
-        title(ui, "WireGuard-Konfiguration einfügen");
-        self.kb.field(ui, Field::new("wg-name", "Profilname", &mut w.name, FieldKind::Text));
+        let l = i18n::current();
+        title(ui, l.get("dlg.wg_title"));
+        self.kb.field(ui, Field::new("wg-name", l.get("dlg.wg_profile_name"), &mut w.name, FieldKind::Text));
         if self.snap.profiles.iter().any(|p| p.name == w.name.trim()) {
-            theme::hint(ui, "Ein Profil mit diesem Namen gibt es schon.", theme::WARN);
+            theme::hint(ui, l.get("dlg.wg_name_exists"), theme::WARN);
         }
         let mut act = Act::Keep;
         let id = wg_text_id(w.serial);
-        let mut field = Field::new("wg-text", "Inhalt der .conf-Datei", &mut w.text, FieldKind::Multiline)
+        let mut field = Field::new("wg-text", l.get("dlg.wg_conf_content"), &mut w.text, FieldKind::Multiline)
             .hint("[Interface]\nPrivateKey = …\n[Peer]\nPublicKey = …");
         field.id = id;
         if self.kb.field(ui, field).changed() {
@@ -397,35 +402,35 @@ impl PrinterApp {
         }
         let mut button = |app: &mut Self, ui: &mut Ui, i: usize, width: f32| match i {
             0 => {
-                if ui.add(Btn::new("Aus Zwischenablage").width(width).rows(2).height(50.0)).clicked() {
+                if ui.add(Btn::new(l.get("dlg.wg_from_clipboard")).width(width).rows(2).height(50.0)).clicked() {
                     match app.bridge.host.clipboard_text().filter(|t| !t.trim().is_empty()) {
                         Some(t) => {
                             w.text = t.replace("\r\n", "\n");
                             error = None;
                         }
-                        None => error = Some("Die Zwischenablage enthält keinen Text.".to_owned()),
+                        None => error = Some(l.get("dlg.wg_clipboard_empty").to_owned()),
                     }
                 }
             }
             1 => {
-                if ui.add_enabled(!w.text.is_empty(), Btn::new("Feld leeren").width(width).height(50.0)).clicked() {
+                if ui.add_enabled(!w.text.is_empty(), Btn::new(l.get("dlg.wg_clear")).width(width).height(50.0)).clicked() {
                     w.text.clear();
                     error = None;
                 }
             }
             2 => {
-                if ui.add(Btn::new("Abbrechen").width(width).height(50.0)).clicked() {
+                if ui.add(Btn::new(l.get("dlg.cancel")).width(width).height(50.0)).clicked() {
                     act = Act::Close;
                 }
             }
             _ => {
-                if ui.add(Btn::new("Importieren").primary().width(width).height(50.0)).clicked() {
+                if ui.add(Btn::new(l.get("dlg.wg_import")).primary().width(width).height(50.0)).clicked() {
                     match check_conf(&w.name, &w.text) {
                         Ok(()) => {
                             let text = std::mem::take(&mut w.text);
                             act = Act::Send(vec![AppCommand::ImportWgText { name: w.name.trim().to_owned(), text }]);
                         }
-                        Err(e) => error = Some(e.to_owned()),
+                        Err(e) => error = Some(e),
                     }
                 }
             }
@@ -444,7 +449,8 @@ impl PrinterApp {
     }
 
     fn scan_ui(&mut self, ui: &mut Ui, s: &mut Scan, area: Rect) -> Act {
-        title(ui, "QR-Code scannen");
+        let l = i18n::current();
+        title(ui, l.get("dlg.scan_title"));
         let state = self.scan_state().clone();
         if state != ScanState::Idle {
             s.seen_active = true;
@@ -459,10 +465,10 @@ impl PrinterApp {
             }
         }
         let text = match &state {
-            ScanState::Idle => "Kamera wird gestartet …",
-            ScanState::WaitingForPermission => "Bitte den Kamerazugriff erlauben.",
-            ScanState::Scanning => "Den QR-Code so nah heranholen, dass er den Rahmen füllt.",
-            ScanState::Failed(_) => "Der Scan hat nicht geklappt.",
+            ScanState::Idle => l.get("dlg.scan_starting"),
+            ScanState::WaitingForPermission => l.get("dlg.scan_permission"),
+            ScanState::Scanning => l.get("dlg.scan_aim"),
+            ScanState::Failed(_) => l.get("dlg.scan_failed"),
         };
         ui.label(RichText::new(text).color(theme::WEAK));
         if let ScanState::Failed(e) = &state {
@@ -497,10 +503,10 @@ impl PrinterApp {
         let failed = matches!(state, ScanState::Failed(_));
         theme::row(ui, if failed { 2 } else { 1 }, |ui, i, w| {
             if i == 0 {
-                if ui.add(Btn::new("Abbrechen").width(w).height(50.0)).clicked() {
+                if ui.add(Btn::new(l.get("dlg.cancel")).width(w).height(50.0)).clicked() {
                     act = Act::Close;
                 }
-            } else if ui.add(Btn::new("Erneut scannen").primary().width(w).height(50.0)).clicked() {
+            } else if ui.add(Btn::new(l.get("dlg.scan_retry")).primary().width(w).height(50.0)).clicked() {
                 self.bridge.send(AppCommand::StartCameraScan);
                 s.seen_active = false;
             }
@@ -518,12 +524,13 @@ impl PrinterApp {
 
 /// Tasten „Zurück“, „Aus“ und „Setzen“; liefert die Nummer der gedrückten.
 fn temp_buttons(ui: &mut Ui, ready: bool) -> Option<usize> {
+    let l = i18n::current();
     let mut pressed = None;
     theme::row(ui, 3, |ui, i, w| {
         let button = match i {
-            0 => Btn::new("Zurück"),
-            1 => Btn::new("Aus (0 °C)"),
-            _ => Btn::new("Setzen").primary(),
+            0 => Btn::new(l.get("dlg.back")),
+            1 => Btn::new(l.get("dlg.temp_off")),
+            _ => Btn::new(l.get("dlg.temp_set")).primary(),
         };
         if ui.add_enabled(ready || i == 0, button.width(w).height(50.0)).clicked() {
             pressed = Some(i);
@@ -545,16 +552,16 @@ fn free_name(profiles: &[WgProfileSummary]) -> String {
 }
 
 /// Grobe Prüfung vor dem Absenden, damit ein offensichtlich falscher Text nicht verloren geht.
-fn check_conf(name: &str, text: &str) -> Result<(), &'static str> {
+fn check_conf(name: &str, text: &str) -> Result<(), String> {
     let lower = text.to_ascii_lowercase();
     if name.trim().is_empty() {
-        Err("Bitte einen Profilnamen eingeben.")
+        Err(tr!("dlg.wg_err_no_name"))
     } else if text.trim().is_empty() {
-        Err("Bitte den Inhalt der .conf-Datei einfügen.")
+        Err(tr!("dlg.wg_err_no_text"))
     } else if !lower.contains("[interface]") || !lower.contains("privatekey") {
-        Err("Der Abschnitt [Interface] mit PrivateKey fehlt.")
+        Err(tr!("dlg.wg_err_no_interface"))
     } else if !lower.contains("[peer]") || !lower.contains("publickey") {
-        Err("Der Abschnitt [Peer] mit PublicKey fehlt.")
+        Err(tr!("dlg.wg_err_no_peer"))
     } else {
         Ok(())
     }
@@ -569,7 +576,7 @@ fn macro_params(info: &MacroInfo, values: &[String]) -> Result<String, String> {
             continue;
         }
         if v.contains(['"', '\n', ';', '#']) {
-            return Err(format!("{name}: Die Zeichen \" ; # sind hier nicht erlaubt."));
+            return Err(tr!("dlg.macro_bad_chars", name));
         }
         if v.contains(char::is_whitespace) || v.contains('\'') {
             out.push(format!("{name}=\"{v}\""));
