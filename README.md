@@ -7,6 +7,14 @@ im Projekt.
 
 ![Dashboard, Kamerabild und WireGuard-Verbindung](bilder/app.png)
 
+## English Overview
+
+**KlipTunnel** is an Android app for controlling Klipper/Moonraker 3D printers on your local Wi-Fi or remotely through a built-in **userspace WireGuard tunnel**. Because the tunnel runs entirely inside the app (`boringtun` + `smoltcp`), it does not register a system-wide Android VPN, leaves other apps untouched, and works alongside an already active VPN. Written in 100% Rust (`egui`, `cargo-apk`) with no Gradle, Java, or Kotlin.
+
+- **Features:** Live print dashboard & temperature charts, dedicated **Emergency Stop** over its own connection, MJPEG webcam viewer with frame-rate limiter (`1` / `2` / `5` / `15` / `Max` fps) to save mobile data, G-code console & macros, and direct G-code upload/print.
+- **Connection:** Automatic printer discovery on local Wi-Fi and through the WireGuard tunnel, WireGuard profile import via QR code, image, `.conf` file, or text, standalone handshake test, and automatic reconnect across Wi-Fi and mobile networks.
+- **Languages & Requirements:** Built-in **English and German** UI (plus custom `.lang` translation files loadable in-app). Requires **Android 16+** on 64-bit ARM (`arm64-v8a`) — signed APKs are available under [Releases](https://github.com/Gamecard/KlipTunnel/releases).
+
 ## Funktionen
 
 - **Dashboard:** Druckfortschritt, Schicht, Restzeit, Pause, Fortsetzen, Abbrechen, Temperaturen mit Verlauf und
