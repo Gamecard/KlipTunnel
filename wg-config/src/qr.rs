@@ -285,7 +285,7 @@ fn zxing(width: usize, height: usize, luma: Vec<u8>) -> Option<String> {
     }
     // Wie rqrr kommt auch dieser Leser mit Daten von außen in Berührung und darf die App nicht mitreißen.
     catch_unwind(AssertUnwindSafe(|| {
-        let mut bitmap = BinaryBitmap::new(HybridBinarizer::new(Luma8LuminanceSource::new(luma, w, h)));
+        let mut bitmap = BinaryBitmap::new(HybridBinarizer::new(Luma8LuminanceSource::new(luma, w, h).ok()?));
         let hints = DecodeHints::default().with(DecodeHintValue::TryHarder(true));
         let result = rxing::qrcode::cpp_port::QrReader.decode_with_hints(&mut bitmap, &hints).ok()?;
         Some(result.getText().to_owned())

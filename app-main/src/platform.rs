@@ -2,7 +2,7 @@
 
 use std::any::Any;
 
-use wg_config::PickedGcode;
+use wg_config::{PickedConf, PickedGcode};
 
 pub type Camera = Box<dyn Any + Send>;
 pub type PickResult<T> = Result<Option<T>, String>;
@@ -31,6 +31,11 @@ pub trait Platform: Send + Sync + 'static {
         on_frame: Box<dyn FnMut(CameraFrame) + Send>,
         on_error: Box<dyn FnOnce(String) + Send>,
     ) -> Result<Camera, String>;
+    /// Adressen im lokalen Netz, an denen ein Drucker stehen kann; leer ohne WLAN oder Kabelnetz.
+    fn lan_hosts(&self) -> Vec<std::net::Ipv4Addr> {
+        crate::netinfo::lan_hosts(&crate::netinfo::interfaces())
+    }
     fn pick_image(&self, done: Box<dyn FnOnce(PickResult<Vec<u8>>) + Send>);
+    fn pick_conf(&self, done: Box<dyn FnOnce(PickResult<PickedConf>) + Send>);
     fn pick_gcode(&self, done: Box<dyn FnOnce(PickResult<PickedGcode>) + Send>);
 }

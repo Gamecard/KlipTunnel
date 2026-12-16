@@ -25,7 +25,7 @@ const SIZES: [(&str, Vec2); 4] = [
 ];
 
 fn tap(h: &mut H, label: &str) {
-    h.get_by_label(label).simulate_click();
+    h.get_by_label(label).click();
     settle(h);
 }
 
@@ -33,13 +33,19 @@ fn tap(h: &mut H, label: &str) {
 fn tap_field(h: &mut H, label: &str) {
     for _ in 0..8 {
         let node = h.get_by_role_and_label(egui::accesskit::Role::TextInput, label);
-        let b = node.raw_bounds().expect("Maße");
-        if b.y1 < f64::from(h.ctx.screen_rect().bottom()) - 70.0 {
+        if node.rect().bottom() < h.ctx.viewport_rect().bottom() - 70.0 {
             break;
         }
         scroll(h, 90.0);
     }
-    h.get_by_role_and_label(egui::accesskit::Role::TextInput, label).simulate_click();
+    // Rechts ins Feld tippen, damit die Schreibmarke hinter dem vorhandenen Text steht.
+    let r = h.get_by_role_and_label(egui::accesskit::Role::TextInput, label).rect();
+    let pos = egui::pos2(r.right() - 12.0, r.center().y);
+    let ev = &mut h.input_mut().events;
+    ev.push(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        ev.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+    }
     settle(h);
 }
 
@@ -48,12 +54,14 @@ fn settle(h: &mut H) {
 }
 
 fn scroll(h: &mut H, by: f32) {
-    let c = h.ctx.screen_rect().center();
+    let c = h.ctx.viewport_rect().center();
     h.input_mut().events.push(egui::Event::PointerMoved(c));
     h.step();
     h.input_mut().events.push(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
         delta: vec2(0.0, -by),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
         modifiers: Default::default(),
     });
     h.run_steps(40);
@@ -141,7 +149,7 @@ fn scenes() -> Vec<Scene> {
         ("konsole-tippen", true, snapshot, |h, _| {
             tap(h, "Reiter Konsole");
             let field = h.query_all_by_role(egui::accesskit::Role::TextInput).next().expect("Eingabefeld");
-            field.simulate_click();
+            field.click();
             settle(h);
             for k in ["M", "1", "1", "7"] {
                 tap(h, &format!("Taste {k}"));
@@ -175,6 +183,17 @@ fn scenes() -> Vec<Scene> {
             e.edit(|s| s.settings.mode = ConnectionMode::WireGuard);
             tap(h, "Reiter Verbindung");
         }),
+        ("verbindung-suche", false, snapshot, |h, e| {
+            e.edit(|s| {
+                s.link = LinkState::Disconnected;
+                s.discovery = Discovery::Finished(Arc::new(vec![
+                    FoundPrinter { host: "192.168.1.44".into(), port: 7125, name: "drucker".into(), state: "ready".into(), needs_key: false },
+                    FoundPrinter { host: "192.168.1.60".into(), port: 7125, name: String::new(), state: String::new(), needs_key: true },
+                ]));
+            });
+            tap(h, "Reiter Verbindung");
+            scroll(h, 260.0);
+        }),
         ("verbindung-unten", false, snapshot, |h, _| {
             tap(h, "Reiter Verbindung");
             scroll(h, 3000.0);
@@ -199,7 +218,7 @@ fn scenes() -> Vec<Scene> {
             tap(h, "Reiter Verbindung");
             scroll(h, 3000.0);
             tap(h, "Text einfügen");
-            h.get_by_role(egui::accesskit::Role::MultilineTextInput).simulate_click();
+            h.get_by_role(egui::accesskit::Role::MultilineTextInput).click();
             settle(h);
         }),
         ("scan", false, snapshot, |h, e| {
@@ -220,7 +239,7 @@ fn scenes() -> Vec<Scene> {
         ("profil-loeschen", false, snapshot, |h, _| {
             tap(h, "Reiter Verbindung");
             scroll(h, 3000.0);
-            let y = h.get_by_label("Profil Zuhause löschen").raw_bounds().expect("Maße").y0 as f32;
+            let y = h.get_by_label("Profil Zuhause löschen").rect().top();
             if y < 80.0 {
                 scroll(h, y - 120.0);
             }

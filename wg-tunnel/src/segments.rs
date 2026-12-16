@@ -1,15 +1,18 @@
-//! Gleicht vier Schwächen von smoltcp 0.11 auf Paketebene aus, ohne smoltcp zu verändern:
+//! Ergänzt smoltcp 0.14 auf Paketebene, ohne smoltcp zu verändern. Was davon smoltcp inzwischen selbst kann, wurde
+//! gegen Kernel-WireGuard gemessen (Dezember 2026); es blieb, was smoltcp nicht gleich gut macht:
 //!
-//! * Als Client bietet es SACK an, meldet aber nie Blöcke; Linux wartet dann bei jedem Verlust auf einen Timeout.
-//!   Hier werden die Blöcke in reinen ACKs ergänzt.
-//! * Sein Wiederholtimer läuft schon nach wenigen ms und auch bei stetigem Fortschritt ab, und dann (oder nach drei
-//!   doppelten ACKs) sendet es alles Unbestätigte erneut. Deshalb übernimmt [`Flow`] die Wiederholung selbst, mit
-//!   Auswertung von SACK, und verwirft die Wiederholungen von smoltcp.
-//! * Es hat keine Staukontrolle: ein langsamer Uplink liefe dauernd über, und ein Hochladen kostete ein Mehrfaches an
-//!   Datenvolumen. [`Flow`] hält daher Segmente über dem Staufenster zurück. Nach einem Verlust richtet sich das Fenster
-//!   nach der gemessenen Bandbreite (wie TCP Westwood), damit Funkverluste ohne Stau kaum bremsen.
-//! * Meldet die Gegenstelle ein volles Fenster und geht ihre spätere Freigabe verloren, fragt es nicht nach; erst das
-//!   TCP-Keepalive löste den Stillstand. [`Flow`] fragt selbst nach.
+//! * Wiederholung: smoltcp wertet eingehende SACK-Blöcke nicht aus, wiederholt nach einem Timeout (frühestens 1 s)
+//!   alles Unbestätigte und wiederholt ein verlorenes FIN nie, wenn nur noch das FIN offen ist und drei doppelte ACKs
+//!   kommen. [`Flow`] übernimmt die Wiederholung selbst, wertet SACK aus und verwirft die Wiederholungen von smoltcp.
+//!   Ohne sie: Upload bei 1 % Verlust 4,2 statt 7–10 Mbit/s, bei 3 % 0,8 statt 2,5–3,9 Mbit/s mit 33 % Mehraufwand.
+//! * Staukontrolle: [`Flow`] hält Segmente über dem Staufenster zurück; nach einem Verlust richtet sich das Fenster
+//!   nach der gemessenen Bandbreite (wie TCP Westwood), damit Funkverluste ohne Stau kaum bremsen. Reno und Cubic aus
+//!   smoltcp lagen bei 1 % Verlust bei 1,2–1,3 Mbit/s. Die Features `socket-tcp-cubic`/`-reno` nicht einschalten:
+//!   Cubic ist dann ab Werk aktiv und bremst zusammen mit dieser Schicht auf 1,4 Mbit/s.
+//! * SACK beim Empfang: smoltcp meldet einen Block je ACK. Reine ACKs ohne Optionen bekommen hier bis zu vier Blöcke,
+//!   doppelt Empfangenes wird als DSACK gemeldet (das kann smoltcp nicht). smoltcps Block zu ersetzen brachte nichts.
+//! * Fensternachfrage: smoltcp fragt bei geschlossenem Fenster erst nach seinem Timeout (frühestens 1 s) nach, hier
+//!   nach 250 ms. Ist beim Schließen noch etwas unterwegs, wirkt dessen Wiederholung als Nachfrage.
 
 use std::{
     collections::{HashMap, VecDeque},

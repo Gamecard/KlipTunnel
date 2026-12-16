@@ -3,7 +3,7 @@
 use egui::{
     pos2, vec2, Align, Align2, Color32, Context, FontDefinitions, FontFamily, FontId, Frame, Galley, Id, Margin,
     Order, Pos2, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextStyle, Ui, UiBuilder, Vec2, Widget,
-    WidgetInfo, WidgetType,
+    WidgetInfo, Role,
 };
 use std::sync::Arc;
 
@@ -54,6 +54,8 @@ pub fn install(ctx: &Context) {
         // Kräftiges oder langes Drücken muss als Tippen zählen, gerade beim NOT-AUS.
         o.input_options.max_click_duration = f64::INFINITY;
         o.input_options.max_click_dist = 10.0;
+        // Textfelder geben den Fokus schon beim Drücken ab; die Bildschirmtastatur holt ihn im selben Frame zurück.
+        o.input_options.surrender_focus_on = egui::SurrenderFocusOn::Presses;
     });
     ctx.style_mut_of(egui::Theme::Dark, |s| {
         s.text_styles = [
@@ -79,6 +81,11 @@ pub fn install(ctx: &Context) {
         v.selection.stroke = Stroke::new(1.5_f32, ACCENT_TEXT);
         v.text_cursor.stroke = Stroke::new(2.0_f32, ACCENT_TEXT);
     });
+}
+
+/// Senkrechter Rollbereich, der sich auch mit der Maus und schon vor der ersten Berührung durch Ziehen rollen lässt.
+pub fn scroll() -> ScrollArea {
+    ScrollArea::vertical().scroll_source(egui::containers::scroll_area::ScrollSource::ALL)
 }
 
 pub fn small(text: impl Into<String>) -> RichText {
@@ -224,7 +231,7 @@ impl Widget for Btn<'_> {
         let (rect, resp) = ui.allocate_exact_size(vec2(width, self.height), Sense::click());
         resp.widget_info(|| {
             let label = self.label.clone().unwrap_or_else(|| self.text.to_owned());
-            WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), self.selected, label)
+            WidgetInfo::selected(Role::Button, ui.is_enabled(), self.selected, label)
         });
         if !ui.is_rect_visible(rect) {
             return resp;
@@ -282,7 +289,7 @@ pub fn layout_font(ui: &Ui, text: &str, font: FontId, color: Color32, max_width:
     job.wrap.max_rows = rows;
     job.wrap.break_anywhere = rows == 1;
     job.halign = align;
-    ui.fonts(|f| f.layout_job(job))
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// `n` gleich breite Tasten nebeneinander; die Closure bekommt Index und Breite.
@@ -325,7 +332,7 @@ pub fn segments<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, options: &[(T, 
 pub fn progress(ui: &mut Ui, fraction: f32, color: Color32) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
     let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::ProgressIndicator, true, "Fortschritt"));
+    resp.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, "Fortschritt"));
     ui.painter().rect_filled(rect, 7.0, FIELD);
     if f > 0.0 {
         let w = (rect.width() * f).max(14.0);
@@ -352,7 +359,7 @@ pub fn hint(ui: &mut Ui, text: &str, color: Color32) {
     let w = ui.available_width();
     let galley = layout(ui, text, 14.0, color, w - 28.0, 20, Align::Min);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, galley.size().y.max(20.0)), Sense::hover());
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     icons::warning(ui.painter(), rect.left_top() + vec2(10.0, 10.0), 15.0, color);
     ui.painter().galley(pos2(rect.left() + 28.0, rect.top()), galley, color);
 }
@@ -368,7 +375,7 @@ pub fn empty(ui: &mut Ui, text: &str) {
 ///
 /// Bewusst kein `egui::Modal`: das würde auch den NOT-AUS in der Kopfleiste sperren.
 pub fn dialog(ctx: &Context, id: &str, (cover, area): (Rect, Rect), order: Order, max_width: f32, add: impl FnOnce(&mut Ui)) -> bool {
-    let id = Id::new(("dialog", id));
+    let id = Id::unique(("dialog", id));
     let last_height: Option<f32> = ctx.data(|d| d.get_temp(id));
     let margin = 14.0;
     let width = (area.width() - 20.0).min(max_width);
@@ -402,7 +409,7 @@ pub fn dialog(ctx: &Context, id: &str, (cover, area): (Rect, Rect), order: Order
                 .inner_margin(Margin::same(margin as i8))
                 .show(&mut child, |ui| {
                     ui.set_width(width - 2.0 * margin);
-                    ScrollArea::vertical()
+                    scroll()
                         .id_salt(id)
                         .max_height(max_height - 2.0 * margin - 2.0)
                         .auto_shrink([false, true])
@@ -429,7 +436,7 @@ pub fn dialog(ctx: &Context, id: &str, (cover, area): (Rect, Rect), order: Order
 
 /// Nach dem Schließen vergessen, damit der nächste Dialog gleicher Art neu gemessen wird.
 pub fn forget_dialog(ctx: &Context, id: &str) {
-    ctx.data_mut(|d| d.remove::<f32>(Id::new(("dialog", id))));
+    ctx.data_mut(|d| d.remove::<f32>(Id::unique(("dialog", id))));
 }
 
 pub fn text_at(ui: &Ui, pos: Pos2, anchor: Align2, text: &str, size: f32, color: Color32) -> Rect {

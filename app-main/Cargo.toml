@@ -9,6 +9,7 @@ license.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+libc = "0.2"
 core-types = { workspace = true }
 wg-tunnel = { workspace = true }
 wg-config = { workspace = true }
@@ -25,15 +26,15 @@ futures-util = { workspace = true }
 tokio-tungstenite = { workspace = true }
 image = { workspace = true }
 serde_json = { workspace = true }
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 tempfile = "3"
 
 [target.'cfg(target_os = "android")'.dependencies]
 printer-ui = { workspace = true }
 eframe = { workspace = true, features = ["glow", "android-native-activity"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
-android_logger = "0.14"
-jni = { version = "0.21", default-features = false }
+android_logger = "0.15"
+jni = { version = "0.22", default-features = false }
 ndk-context = "0.1"
 
 [package.metadata.android]

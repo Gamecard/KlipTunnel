@@ -13,7 +13,7 @@ use std::{
 
 use core_types::*;
 use mock::{Mock, Options};
-use wg_config::PickedGcode;
+use wg_config::{PickedConf, PickedGcode};
 
 use crate::{
     engine::{self, EngineParts},
@@ -32,6 +32,7 @@ struct Fake {
     cameras: Arc<AtomicUsize>,
     qr: Mutex<String>,
     file: Mutex<Option<std::path::PathBuf>>,
+    lan_hosts: Mutex<Vec<std::net::Ipv4Addr>>,
 }
 
 struct CameraGuard(Arc<AtomicUsize>, Arc<AtomicBool>);
@@ -89,6 +90,13 @@ impl Platform for Fake {
     fn pick_image(&self, done: Box<dyn FnOnce(PickResult<Vec<u8>>) + Send>) {
         std::thread::spawn(move || done(Ok(Some(b"kein Bild".to_vec()))));
     }
+    fn lan_hosts(&self) -> Vec<std::net::Ipv4Addr> {
+        self.lan_hosts.lock().unwrap().clone()
+    }
+    fn pick_conf(&self, done: Box<dyn FnOnce(PickResult<PickedConf>) + Send>) {
+        let conf = PickedConf { name: "WireGuard-Server-1-test-".into(), text: format!("\r\n{}", CONF.replace('\n', "\r\n")) };
+        std::thread::spawn(move || done(Ok(Some(conf))));
+    }
     fn pick_gcode(&self, done: Box<dyn FnOnce(PickResult<PickedGcode>) + Send>) {
         let path = self.file.lock().unwrap().clone();
         std::thread::spawn(move || done(path.map(PickedGcode::from_path).transpose()));
@@ -111,6 +119,7 @@ impl App {
             cameras: Arc::default(),
             qr: Mutex::new(CONF.to_owned()),
             file: Mutex::default(),
+            lan_hosts: Mutex::default(),
         });
         let parts = engine::spawn(dir.path().to_owned(), fake.clone(), Arc::new(|| ()));
         Self { parts, fake, dir }
@@ -312,4 +321,29 @@ async fn wireguard_without_profile_and_bad_image() {
     assert_eq!(snap.profiles[0].endpoint, "127.0.0.1:9");
     app.send(AppCommand::Connect);
     app.until("Tunnel startet", |s| s.tunnel.state != TunnelState::Down).await;
+
+    // Datei aus der Systemauswahl: Name aus dem Dateinamen, Windows-Zeilenenden
+    app.send(AppCommand::PickWgFile);
+    let snap = app.until("Datei importiert", |s| s.profiles.len() == 2).await;
+    assert!(snap.profiles.iter().any(|p| p.name == "WireGuard-Server-1-test"), "{:?}", snap.profiles);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_printers_in_the_lan() {
+    let mock = Mock::local(Options::default()).await;
+    let mut app = App::start_in(tempfile::tempdir().unwrap());
+    // Ohne WLAN: verständliche Meldung statt endloser Suche
+    app.send(AppCommand::FindPrinters);
+    app.until("kein WLAN", |s| matches!(s.discovery, Discovery::Failed(_))).await;
+
+    *app.fake.lan_hosts.lock().unwrap() = (1..=30).map(|n| std::net::Ipv4Addr::new(127, 0, 0, n)).collect();
+    app.send(AppCommand::SaveSettings(Settings { port: mock.addr.port(), ..Default::default() }));
+    app.send(AppCommand::FindPrinters);
+    let snap = app.until("gefunden", |s| matches!(s.discovery, Discovery::Finished(_))).await;
+    let Discovery::Finished(found) = snap.discovery else { unreachable!() };
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].host.as_str(), found[0].name.as_str()), ("127.0.0.1", "simulator"));
+
+    app.send(AppCommand::ClearDiscovery);
+    app.until("verworfen", |s| s.discovery == Discovery::Idle).await;
 }

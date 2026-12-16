@@ -7,9 +7,11 @@
 use std::collections::HashMap;
 
 use core_types::UiHost;
+use egui::text::CCursorRange;
+use egui::text_edit::TextEditState;
 use egui::{
-    pos2, vec2, Align2, Color32, Context, Event, Frame, Id, Key, Modifiers, Pos2, Rect, Response, RichText, ScrollArea,
-    Sense, TextEdit, Ui, WidgetInfo, WidgetType,
+    pos2, vec2, Align2, Color32, Context, Event, Frame, Id, Key, Modifiers, Pos2, Rect, Response, RichText,
+    Sense, TextEdit, Ui, WidgetInfo, Role,
 };
 
 use crate::icons::{self, Icon};
@@ -74,7 +76,8 @@ pub struct Keyboard {
     shift: Shift,
     last_shift_tap: f64,
     queue: Vec<Event>,
-    refocus: Option<Id>,
+    /// Feld, das am Ende des Frames den Fokus zurückbekommt, samt seiner Markierung von vorher
+    refocus: Option<(Id, Option<CCursorRange>)>,
     /// Feld, das in diesem Frame den Fokus endgültig verloren hat
     blurred: Option<Id>,
     unfocused_frames: u8,
@@ -98,7 +101,7 @@ pub struct Field<'a> {
 
 impl<'a> Field<'a> {
     pub fn new(id: impl std::hash::Hash + std::fmt::Debug, label: &'a str, text: &'a mut String, kind: FieldKind) -> Self {
-        Self { id: Id::new(id), label, text, kind, hint: "", password: false, width: f32::INFINITY }
+        Self { id: Id::unique(id), label, text, kind, hint: "", password: false, width: f32::INFINITY }
     }
     pub fn hint(mut self, hint: &'a str) -> Self {
         self.hint = hint;
@@ -205,7 +208,7 @@ impl Keyboard {
         }
 
         // Nach Drehen des Geräts liegt das Feld woanders.
-        let screen = ctx.screen_rect().size();
+        let screen = ctx.viewport_rect().size();
         if screen != self.last_screen {
             self.last_screen = screen;
             self.scroll_frames = 3;
@@ -227,7 +230,7 @@ impl Keyboard {
         }
         if self.unfocused_frames == u8::MAX {
             self.unfocused_frames = 0;
-            self.refocus = Some(id);
+            self.refocus = Some((id, None));
             ctx.request_repaint();
         } else if self.unfocused_frames >= 1 {
             self.target = None;
@@ -247,27 +250,26 @@ impl Keyboard {
         self.registry.insert(id, kind);
         let mut inner = |ui: &mut Ui, me: &mut Self| {
             let label_resp = (!label.is_empty()).then(|| ui.label(theme::small(label)));
-            // Sichtbares Feld samt Rand; `Response::rect` ist nur der Textbereich.
+            // Sichtbares Feld samt Rand
             let (resp, outer) = if kind == FieldKind::Multiline {
-                let max = (ui.ctx().screen_rect().height() * 0.28).clamp(90.0, 220.0);
+                let max = (ui.ctx().viewport_rect().height() * 0.28).clamp(90.0, 220.0);
                 let frame = Frame::new()
                     .fill(theme::FIELD)
                     .stroke(egui::Stroke::new(1.0_f32, theme::LINE))
                     .corner_radius(8)
                     .show(ui, |ui| {
-                        ScrollArea::vertical()
+                        theme::scroll()
                             .id_salt(id.with("scroll"))
                             .max_height(max)
                             .show(ui, |ui| {
                                 ui.add(
                                     TextEdit::multiline(text)
                                         .id(id)
-                                        .frame(false)
-                                        .margin(egui::Margin::symmetric(10, 10))
+                                        .frame(Frame::NONE.inner_margin(egui::Margin::symmetric(10, 10)))
                                         .font(egui::TextStyle::Monospace)
                                         .hint_text(RichText::new(hint).color(theme::WEAK))
                                         .desired_rows(5)
-                                        .desired_width(width - 20.0),
+                                        .desired_width(width),
                                 )
                             })
                             .inner
@@ -279,12 +281,12 @@ impl Keyboard {
                         .id(id)
                         .password(password)
                         .margin(egui::Margin::symmetric(10, 4))
-                        .vertical_align(egui::Align::Center)
+                        .align(egui::Align2::LEFT_CENTER)
                         .min_size(vec2(width, theme::TOUCH))
                         .hint_text(RichText::new(hint).color(theme::WEAK))
-                        .desired_width(width - 20.0),
+                        .desired_width(width),
                 );
-                let outer = resp.rect.expand2(vec2(10.0, 4.0));
+                let outer = resp.rect;
                 (resp, outer)
             };
             if !resp.has_focus() && kind != FieldKind::Multiline {
@@ -348,12 +350,13 @@ impl Keyboard {
     }
 
     /// Zeichnet die Tastatur am unteren Rand. Vor dem Inhalt aufrufen, damit dieser den Restplatz bekommt.
-    pub fn show(&mut self, ctx: &Context, host: &dyn UiHost, insets: theme::Edges) {
+    pub fn show(&mut self, root: &mut Ui, host: &dyn UiHost, insets: theme::Edges) {
+        let ctx = &root.ctx().clone();
         let Some((id, kind)) = self.target.filter(|_| self.enabled) else {
             self.rect = Rect::NOTHING;
             return;
         };
-        let screen = ctx.screen_rect();
+        let screen = ctx.viewport_rect();
         let wide = screen.width() > screen.height() && screen.width() >= 600.0;
         let (rows, units) = self.rows(kind, wide);
         let key_h = if wide {
@@ -366,12 +369,12 @@ impl Keyboard {
         let pad = 4.0;
         let height = rows.len() as f32 * key_h + 2.0 * pad + insets.bottom;
 
-        egui::TopBottomPanel::bottom("bildschirmtastatur")
-            .exact_height(height)
+        egui::Panel::bottom("bildschirmtastatur")
+            .exact_size(height)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::BAR))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 let full = ui.max_rect();
                 self.rect = full;
                 // Fängt Drücke zwischen den Tasten ab.
@@ -431,7 +434,7 @@ impl Keyboard {
             if !self.rect.contains(pos) {
                 continue;
             }
-            self.refocus = self.target.map(|t| t.0);
+            self.refocus = self.target.map(|t| (t.0, TextEditState::load(ui.ctx(), t.0).and_then(|s| s.cursor.char_range())));
             if let Some((_, key)) = cells.iter().find(|(r, _)| r.contains(pos)) {
                 self.pressed = Some((*key, now));
                 self.press(ui.ctx(), host, *key, now);
@@ -485,8 +488,8 @@ impl Keyboard {
             K::To(Layer::Pad) => "Ziffern".to_owned(),
             K::None => return,
         };
-        let resp = ui.interact(cell, ui.id().with(("taste", index)), Sense::click());
-        resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("Taste {label}")));
+        let resp = ui.interact(cell, ui.scope_id().with(("taste", index)), Sense::click());
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Taste {label}")));
 
         let rect = cell.shrink2(vec2(2.0, 3.0));
         let fill = match key {
@@ -578,7 +581,17 @@ impl Keyboard {
 
     /// Nach allen Feldern aufrufen.
     pub fn end(&mut self, ctx: &Context) {
-        if let Some(id) = self.refocus.take() {
+        if let Some((id, range)) = self.refocus.take() {
+            // Der Tastendruck nimmt dem Feld kurz den Fokus, und egui hebt dabei die Markierung auf. Nur diese
+            // Änderung zurücknehmen; hat das Feld im selben Frame schon Text bekommen, gilt dessen Schreibmarke.
+            let collapsed = |r: &CCursorRange| {
+                TextEditState::load(ctx, id).is_some_and(|s| s.cursor.char_range() == Some(CCursorRange::one(r.primary)))
+            };
+            if let Some(range) = range.filter(|r| !r.is_empty() && collapsed(r)) {
+                let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+                state.cursor.set_char_range(Some(range));
+                state.store(ctx, id);
+            }
             ctx.memory_mut(|m| m.request_focus(id));
             ctx.request_repaint();
         }

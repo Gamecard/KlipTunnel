@@ -16,16 +16,15 @@ im Projekt.
 - **Webcam:** MJPEG-Bild, spiegelbar, mehrere Kameras
 - **Konsole und Makros:** G-Code senden, Ausgaben lesen, Makros mit ihren Parametern starten
 - **Dateien:** G-Code vom Handy hochladen, auf Wunsch gleich drucken, vorhandene Dateien starten
-- **Verbindung:** verbindet sich nach Netzwechsel oder Standby selbst neu, auch beim Wechsel zwischen WLAN und Mobilfunk
-
-Stand 0.1.1: im Android-16-Emulator gegen einen simulierten Drucker und einen WireGuard-Server unter Linux geprüft, noch
-nicht auf einem echten Handy und nicht an einem echten Drucker.
+- **Verbindung:** sucht Drucker im WLAN, importiert WireGuard-Profile per QR-Code, Bild, `.conf`-Datei oder Text und
+  verbindet sich nach Netzwechsel oder Standby selbst neu, auch beim Wechsel zwischen WLAN und Mobilfunk
 
 Die App braucht Android 16 und ein Gerät mit 64-Bit-ARM-Prozessor.
 
 ## Einrichten
 
-**Im Heimnetz:** Unter „Verbindung“ die IP-Adresse des Druckers eintragen, speichern, verbinden. Der Port ist fast immer
+**Im Heimnetz:** Unter „Verbindung“ auf „Drucker im WLAN suchen“ tippen und den gefundenen Drucker wählen – oder die
+IP-Adresse selbst eintragen, speichern und verbinden. Der Port ist fast immer
 7125, das ist der Port von Moonraker, dem Dienst zwischen Klipper und der App. Meldet die
 App „Moonraker verweigert den Zugriff“, fehlt der Adressbereich des Handys in der Datei `moonraker.conf` unter
 `[authorization]` bei `trusted_clients`; durch den Tunnel ist das der Adressbereich von WireGuard. Stattdessen lässt sich
@@ -34,7 +33,8 @@ auch der API-Schlüssel von Moonraker eintragen.
 **Von unterwegs:** Zu Hause muss ein WireGuard-Server laufen, zum Beispiel im Router oder auf einem Raspberry Pi. Dort
 einen neuen Zugang für das Handy anlegen. Der Server gibt ihn als QR-Code oder als `.conf`-Datei aus.
 
-1. Unter „Verbindung“ den QR-Code scannen, ein Bild davon öffnen oder den Text der Datei einfügen. Beim Scannen vom
+1. Unter „Verbindung“ den QR-Code scannen, ein Bild davon öffnen, die `.conf`-Datei über „Datei öffnen“ laden oder ihren
+   Text einfügen. Beim Scannen vom
    Monitor das Handy so nah halten, dass der Code den Rahmen füllt. Auch farbige Codes mit runden Punkten und Logo,
    wie sie manche Router anzeigen, werden gelesen.
 2. Als Zugangsweg „WireGuard (App-Tunnel)“ wählen.
@@ -113,10 +113,9 @@ In der App die IP des Rechners eintragen und als Webcam-URL `http://<IP>:8080/?a
 | `core-types` | Gemeinsame Typen und Schnittstellen (`Connector`, `HybridStream`, Telemetrie, Befehle) |
 | `wg-tunnel` | WireGuard (`boringtun`) und TCP/IP (`smoltcp`) im App-Prozess |
 | `wg-config` | `.conf`-Parser, QR-Erkennung (`rxing` und `rqrr`), Kamera, Dateiauswahl, Profilspeicher |
-| `moonraker-client` | WebSocket, HTTP, Upload und Kamerabild |
+| `moonraker-client` | WebSocket, HTTP, Upload, Kamerabild und Druckersuche |
 | `printer-ui` | Oberfläche mit `egui` |
-| `vendor/egui-winit` | Original 0.31.1 mit einer Zusatzzeile, damit die Zurück-Taste ankommt |
 
 ## Lizenz
 
-GPL-3.0-or-later, siehe [LICENSE](LICENSE). `vendor/egui-winit` steht wie das Original unter MIT oder Apache-2.0.
+GPL-3.0-or-later, siehe [LICENSE](LICENSE).

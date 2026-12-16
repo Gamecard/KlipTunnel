@@ -63,23 +63,14 @@ impl Engine {
 
 pub fn harness(size: egui::Vec2, ppp: f32, wgpu: bool, keyboard: bool, snap: AppSnapshot) -> (Harness<'static, PrinterApp>, Engine) {
     let (engine, bridge) = Engine::new(snap);
-    let builder = Harness::builder().with_size(size).with_pixels_per_point(ppp).with_step_dt(1.0 / 30.0).with_max_steps(40);
+    let builder = Harness::builder().with_size(size).with_pixels_per_point(ppp).with_step_dt(1.0 / 30.0).with_max_steps(40).with_render_cursor(false);
     let builder = if wgpu { builder.wgpu() } else { builder };
-    // Der Harness gibt seinen Context erst im ersten Frame heraus; dort entsteht die eigentliche App.
-    let placeholder = PrinterApp::with_context(&egui::Context::default(), bridge.clone());
-    let mut started = false;
-    let mut h = builder.build_state(
-        move |ctx, state: &mut PrinterApp| {
-            if !std::mem::replace(&mut started, true) {
-                *state = PrinterApp::with_context(ctx, bridge.clone());
-                state.set_onscreen_keyboard(keyboard);
-                ctx.request_repaint();
-                return;
-            }
-            state.ui(ctx);
-        },
-        placeholder,
-    );
+    // Wie auf dem Gerät über `eframe::App`, ohne die Testränder von `build_ui_state`.
+    let mut h = builder.build_eframe(move |cc| {
+        let mut app = PrinterApp::with_context(&cc.egui_ctx, bridge);
+        app.set_onscreen_keyboard(keyboard);
+        app
+    });
     h.run_steps(3);
     (h, engine)
 }

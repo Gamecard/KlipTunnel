@@ -74,6 +74,8 @@ pub struct Control {
     pub spoof: AtomicBool,
     pub open_connections: AtomicUsize,
     pub syns: AtomicUsize,
+    /// Port 9 liest nichts mehr; das Empfangsfenster läuft voll
+    pub sink_paused: AtomicBool,
     /// Port 53 antwortet nicht
     pub dns_dead: AtomicBool,
     pub address: Mutex<Option<SocketAddr>>,
@@ -159,8 +161,8 @@ struct Dev {
 struct Rx(Vec<u8>);
 struct Tx<'a>(&'a mut VecDeque<Vec<u8>>);
 impl phy::RxToken for Rx {
-    fn consume<R, F: FnOnce(&mut [u8]) -> R>(mut self, f: F) -> R {
-        f(&mut self.0)
+    fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
+        f(&self.0)
     }
 }
 impl phy::TxToken for Tx<'_> {
@@ -344,6 +346,16 @@ fn run(ctl: Arc<Control>, mut socket: UdpSocket, private: StaticSecret, client: 
     }
 }
 
+/// smoltcp 0.14 wiederholt ein verlorenes FIN nie, wenn es nach drei doppelten ACKs nur noch das FIN offen hat
+/// (schnelle Wiederholung ohne Daten, danach ruht der Timer). Erst schließen, wenn alles bestätigt ist; dann ist das
+/// FIN allein unterwegs und wird nach Timeout wiederholt. Linux ist davon nicht betroffen, die eigene Seite schützt
+/// `segments.rs`.
+fn close_when_acked(s: &mut Socket<'static>) {
+    if s.send_queue() == 0 {
+        s.close();
+    }
+}
+
 fn serve(s: &mut Socket<'static>, app: &mut App, ctl: &Control) {
     let closing = s.state() == State::CloseWait;
     match app.port {
@@ -356,16 +368,19 @@ fn serve(s: &mut Socket<'static>, app: &mut App, ctl: &Control) {
                 app.out.drain(..n);
             }
             if closing && app.out.is_empty() && !s.can_recv() {
-                s.close();
+                close_when_acked(s);
             }
         }
         SINK => {
-            while s.can_recv() {
+            while s.can_recv() && !ctl.sink_paused.load(SeqCst) {
                 let _ = s.recv(|d| (d.len(), app.sum.add(d)));
             }
             if closing {
-                let _ = s.send_slice(&app.sum.0.to_be_bytes());
-                s.close();
+                if !app.started {
+                    app.started = true;
+                    let _ = s.send_slice(&app.sum.0.to_be_bytes());
+                }
+                close_when_acked(s);
             }
         }
         SOURCE => {
@@ -386,7 +401,7 @@ fn serve(s: &mut Socket<'static>, app: &mut App, ctl: &Control) {
                 app.sent += n.unwrap() as u64;
             }
             if app.started && app.sent == app.to_send {
-                s.close();
+                close_when_acked(s);
             }
         }
         RESET => {
@@ -398,7 +413,9 @@ fn serve(s: &mut Socket<'static>, app: &mut App, ctl: &Control) {
             if s.may_send() && !app.started {
                 app.started = true;
                 s.send_slice(b"hallo").unwrap();
-                s.close();
+            }
+            if app.started && matches!(s.state(), State::Established | State::CloseWait) {
+                close_when_acked(s);
             }
             while s.can_recv() {
                 let _ = s.recv(|d| (d.len(), ()));
@@ -415,7 +432,7 @@ fn serve(s: &mut Socket<'static>, app: &mut App, ctl: &Control) {
                 let _ = s.send_slice(&reply);
             }
             if closing {
-                s.close();
+                close_when_acked(s);
             }
         }
         _ => unreachable!(),

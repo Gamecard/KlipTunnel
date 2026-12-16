@@ -1,7 +1,7 @@
 //! Reiter „Verbindung“: Druckeradresse, Zugangsweg, WireGuard-Profile.
 
-use core_types::{AppCommand, ConnectionMode, LinkState, Settings, TunnelState, WgProfileSummary};
-use egui::{vec2, Align, Id, RichText, ScrollArea, Sense, Ui, WidgetInfo, WidgetType};
+use core_types::{AppCommand, ConnectionMode, Discovery, FoundPrinter, LinkState, Settings, TunnelState, WgProfileSummary};
+use egui::{vec2, Align, Id, RichText, Sense, Ui, WidgetInfo, Role};
 
 use crate::app::PrinterApp;
 use crate::dialogs::Guard;
@@ -100,10 +100,10 @@ impl PrinterApp {
     pub(crate) fn connection(&mut self, ui: &mut Ui) {
         let settings = self.settings().clone();
         self.conn.follow(&settings);
-        if self.kb.blurred(Id::new("drucker-host")) {
+        if self.kb.blurred(Id::unique("drucker-host")) {
             self.conn.split_host();
         }
-        ScrollArea::vertical().id_salt("verbindung").auto_shrink(false).show(ui, |ui| {
+        theme::scroll().id_salt("verbindung").auto_shrink(false).show(ui, |ui| {
             ui.add_space(8.0);
             if ui.available_width() >= 700.0 {
                 ui.columns(2, |c| {
@@ -201,6 +201,8 @@ impl PrinterApp {
                     self.kb.field(ui, Field::new("drucker-port", "Port", &mut f.port, FieldKind::Integer).hint("7125"));
                 });
             });
+            self.find_printers(ui);
+            let f = &mut self.conn.form;
             self.kb.field(
                 ui,
                 Field::new("webcam-url", "Webcam-URL", &mut f.webcam_url, FieldKind::Url).hint("/webcam/?action=stream"),
@@ -230,6 +232,41 @@ impl PrinterApp {
                 }
             });
         });
+    }
+
+    /// Suche im WLAN: Knopf, Verlauf und Treffer zum Antippen.
+    fn find_printers(&mut self, ui: &mut Ui) {
+        let discovery = self.snap.discovery.clone();
+        let searching = discovery == Discovery::Searching;
+        let w = ui.available_width();
+        let text = if searching { "Suche läuft …" } else { "Drucker im WLAN suchen" };
+        if ui.add_enabled(!searching, Btn::new(text).width(w)).clicked() {
+            self.kb.close(ui.ctx());
+            self.bridge.send(AppCommand::FindPrinters);
+        }
+        match discovery {
+            Discovery::Idle | Discovery::Searching => {}
+            Discovery::Failed(e) => theme::hint(ui, &e, theme::WARN),
+            Discovery::Finished(found) if found.is_empty() => {
+                theme::hint(ui, "Kein Drucker gefunden. Ist er eingeschaltet und im selben WLAN wie dieses Gerät?", theme::WARN);
+            }
+            Discovery::Finished(found) => {
+                ui.label(theme::small("Gefunden – zum Übernehmen antippen"));
+                for printer in found.iter() {
+                    if found_row(ui, printer, w) {
+                        self.kb.close(ui.ctx());
+                        self.conn.form.mode = ConnectionMode::Lan;
+                        self.conn.form.host = printer.host.clone();
+                        self.conn.form.port = printer.port.to_string();
+                        self.bridge.send(AppCommand::ClearDiscovery);
+                        // Wie „Speichern“; mit API-Schlüssel muss der erst noch eingetragen werden.
+                        if self.save_form(ui) && !printer.needs_key {
+                            self.bridge.send(AppCommand::Connect);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn tunnel_card(&mut self, ui: &mut Ui) {
@@ -305,15 +342,27 @@ impl PrinterApp {
             {
                 self.open_scan(ui.ctx());
             }
-            theme::row(ui, 2, |ui, i, w| {
-                if i == 0 {
-                    if ui.add(Btn::new("QR-Bild öffnen").width(w)).clicked() {
-                        self.bridge.send(AppCommand::PickWgImage);
+            // Drei Tasten nebeneinander nur, wenn jede Beschriftung ganz hineinpasst; sonst „Text einfügen“ darunter.
+            let labels = ["QR-Bild öffnen", "Datei öffnen", "Text einfügen"];
+            let need = labels
+                .iter()
+                .map(|l| theme::layout(ui, l, 15.5, theme::TEXT, f32::INFINITY, 1, Align::Center).size().x + 24.0)
+                .fold(0.0, f32::max);
+            let per_row = if 3.0 * need + 2.0 * GAP <= w { 3 } else { 2 };
+            let mut tapped = None;
+            for chunk in labels.chunks(per_row) {
+                theme::row(ui, chunk.len(), |ui, i, w| {
+                    if ui.add(Btn::new(chunk[i]).width(w)).clicked() {
+                        tapped = Some(chunk[i]);
                     }
-                } else if ui.add(Btn::new("Text einfügen").width(w)).clicked() {
-                    self.open_wg_text(ui.ctx());
-                }
-            });
+                });
+            }
+            match tapped {
+                Some("QR-Bild öffnen") => self.bridge.send(AppCommand::PickWgImage),
+                Some("Datei öffnen") => self.bridge.send(AppCommand::PickWgFile),
+                Some(_) => self.open_wg_text(ui.ctx()),
+                None => {}
+            }
         });
     }
 
@@ -327,9 +376,36 @@ impl PrinterApp {
     }
 }
 
+/// Ein gefundener Drucker als Schaltfläche: Name, darunter Adresse und Zustand.
+fn found_row(ui: &mut Ui, p: &FoundPrinter, width: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 58.0), Sense::click());
+    let name = if p.name.is_empty() { "Moonraker" } else { &p.name };
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Drucker {name} {}", p.host)));
+    let fill = if resp.is_pointer_button_down_on() { egui::Color32::from_rgb(30, 50, 76) } else { theme::FIELD };
+    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().rect_stroke(rect, 8.0, egui::Stroke::new(1.0_f32, theme::ACCENT_TEXT), egui::StrokeKind::Inside);
+    let state = match p.state.as_str() {
+        _ if p.needs_key => "API-Schlüssel nötig",
+        "ready" => "bereit",
+        "startup" => "startet",
+        "shutdown" => "abgeschaltet",
+        "error" => "Fehler",
+        "disconnected" => "Klipper läuft nicht",
+        other => other,
+    };
+    let port = if p.port == 7125 { String::new() } else { format!(":{}", p.port) };
+    let info = [format!("{}{port}", p.host), state.to_owned()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    let w = width - 28.0;
+    let name = theme::layout(ui, name, 15.5, theme::TEXT, w, 1, Align::Min);
+    let info = theme::layout(ui, &info, 13.0, theme::WEAK, w, 1, Align::Min);
+    ui.painter().galley(rect.min + vec2(14.0, 9.0), name, theme::TEXT);
+    ui.painter().galley(rect.min + vec2(14.0, 32.0), info, theme::WEAK);
+    resp.clicked()
+}
+
 fn profile_row(ui: &mut Ui, p: &WgProfileSummary, width: f32, selected: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 58.0), Sense::click());
-    resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, format!("Profil {}", p.name)));
+    resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, format!("Profil {}", p.name)));
     let fill = if selected || resp.is_pointer_button_down_on() { egui::Color32::from_rgb(30, 50, 76) } else { theme::FIELD };
     let painter = ui.painter();
     painter.rect_filled(rect, 8.0, fill);

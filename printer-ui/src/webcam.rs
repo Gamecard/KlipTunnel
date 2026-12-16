@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use core_types::VideoFrame;
-use egui::{pos2, vec2, Color32, ColorImage, Context, Rect, RichText, ScrollArea, Sense, TextureHandle, TextureOptions, Ui};
+use egui::{pos2, vec2, Color32, ColorImage, Context, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui};
 
 use crate::app::PrinterApp;
 use crate::fmt;
@@ -83,7 +83,7 @@ fn to_image(f: &VideoFrame, max_side: usize) -> Option<ColorImage> {
         .flat_map(|y| (0..w).step_by(n).map(move |x| (y * w + x) * 4))
         .map(|i| Color32::from_rgb(f.data[i], f.data[i + 1], f.data[i + 2]))
         .collect();
-    Some(ColorImage { size, pixels })
+    Some(ColorImage::new(size, pixels))
 }
 
 pub struct State {
@@ -142,11 +142,11 @@ impl PrinterApp {
                 let w = (ui.available_width() - side - theme::GAP).max(40.0);
                 self.picture(ui, vec2(w, h), now, opened);
                 theme::column(ui, vec2(side, h), |ui| {
-                    ScrollArea::vertical().id_salt("webcam-seite").auto_shrink(false).show(ui, |ui| self.webcam_controls(ui, now));
+                    theme::scroll().id_salt("webcam-seite").auto_shrink(false).show(ui, |ui| self.webcam_controls(ui, now));
                 });
             });
         } else {
-            ScrollArea::vertical().id_salt("webcam").auto_shrink(false).show(ui, |ui| {
+            theme::scroll().id_salt("webcam").auto_shrink(false).show(ui, |ui| {
                 ui.add_space(8.0);
                 let w = ui.available_width();
                 let h = (w * self.cam.texture.aspect()).min(size.y * 0.7).max(120.0);
@@ -158,7 +158,7 @@ impl PrinterApp {
 
     fn picture(&mut self, ui: &mut Ui, size: egui::Vec2, now: f64, opened: f64) {
         let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "Webcam-Bild"));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Webcam-Bild"));
         ui.painter().rect_filled(rect, 8.0, Color32::BLACK);
         let s = self.settings();
         let (fh, fv) = (s.webcam_flip_h, s.webcam_flip_v);
@@ -253,9 +253,9 @@ mod tests {
         let f = |w: u32, h: u32, n: usize| VideoFrame { width: w, height: h, data: vec![255; n], seq: 1 };
         assert!(to_image(&f(4, 4, 63), 100).is_none());
         assert!(to_image(&f(0, 4, 0), 100).is_none());
-        assert_eq!(to_image(&f(4, 3, 48), 100).unwrap().size, [4, 3]);
+        assert_eq!(to_image(&f(4, 3, 48), 100).unwrap().resolution(), [4, 3]);
         let small = to_image(&f(5, 3, 60), 2).unwrap();
-        assert_eq!(small.size, [2, 1]);
-        assert_eq!(small.pixels.len(), 2);
+        assert_eq!(small.resolution(), [2, 1]);
+        assert_eq!(small.pixels().len(), 2);
     }
 }

@@ -1,7 +1,7 @@
 //! Reiter „Dashboard“: Auftrag, Temperaturen, Toolhead, Regler.
 
 use core_types::{AppCommand, Axis, KlippyState, LinkState, PrintState, PrinterCommand, TEMP_PRESETS};
-use egui::{vec2, Align, Color32, RichText, ScrollArea, Ui};
+use egui::{vec2, Align, Color32, RichText, Ui};
 
 use crate::app::{PrinterApp, Tab};
 use crate::dialogs::{Guard, HeaterKind};
@@ -27,7 +27,7 @@ impl Default for State {
 
 impl PrinterApp {
     pub(crate) fn dashboard(&mut self, ui: &mut Ui) {
-        ScrollArea::vertical().id_salt("dashboard").auto_shrink(false).show(ui, |ui| {
+        theme::scroll().id_salt("dashboard").auto_shrink(false).show(ui, |ui| {
             ui.add_space(8.0);
             self.state_cards(ui);
             let w = ui.available_width();
@@ -118,7 +118,7 @@ impl PrinterApp {
         theme::card_colored(ui, title, line, line, |ui| {
             let text = if msg.is_empty() { fallback } else { &msg };
             // Konfigurationsfehler können viele Zeilen haben.
-            ScrollArea::vertical().id_salt("klippy-text").max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+            theme::scroll().id_salt("klippy-text").max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.label(text);
             });
             if restart {

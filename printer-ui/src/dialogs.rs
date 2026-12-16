@@ -251,7 +251,7 @@ impl PrinterApp {
         if !flat {
             title(ui, &format!("Solltemperatur {}", heater.name()));
         }
-        let id = Id::new("soll-temperatur");
+        let id = Id::unique("soll-temperatur");
         let name = if flat { format!("{}: ", heater.name()) } else { String::new() };
         let label = format!("{name}Grad Celsius (0 bis {})", fmt::num(heater.max(), 0));
         let ready = self.ready();
@@ -517,7 +517,7 @@ fn title(ui: &mut Ui, text: &str) {
 }
 
 fn wg_text_id(serial: u64) -> Id {
-    Id::new(("wg-text", serial))
+    Id::unique(("wg-text", serial))
 }
 
 fn free_name(profiles: &[WgProfileSummary]) -> String {

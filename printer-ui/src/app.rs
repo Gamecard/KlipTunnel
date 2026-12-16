@@ -6,8 +6,8 @@ use core_types::{
     AppCommand, AppSnapshot, KlippyState, LinkState, Notice, NoticeLevel, PrintState, PrinterCommand, ScanState, Settings, UiBridge,
 };
 use egui::{
-    pos2, vec2, Align, Align2, CentralPanel, Color32, Context, Event, Frame, Id, Key, Order, Rect, ScrollArea, Sense,
-    SidePanel, Stroke, StrokeKind, TopBottomPanel, Ui, UiBuilder, WidgetInfo, WidgetType,
+    pos2, vec2, Align, Align2, CentralPanel, Color32, Context, Event, Frame, Id, Key, Order, Panel, Rect,
+    Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, Role,
 };
 
 use crate::icons::{self, Icon};
@@ -127,7 +127,8 @@ impl PrinterApp {
     // ───────────── Ein Frame ─────────────
 
     /// Zeichnet die gesamte Oberfläche; braucht kein Fenster.
-    pub fn ui(&mut self, ctx: &Context) {
+    pub fn ui(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
         let now = ctx.input(|i| i.time);
         self.sync(now);
         self.handle_back(ctx);
@@ -141,15 +142,15 @@ impl PrinterApp {
             top: i.top as f32 / ppp,
             bottom: i.bottom as f32 / ppp,
         };
-        let screen = ctx.screen_rect();
+        let screen = ctx.viewport_rect();
         let side_nav = screen.width() > screen.height() && screen.width() >= 560.0;
 
-        let header = TopBottomPanel::top("kopf")
-            .exact_height(insets.top + HEADER)
+        let header = Panel::top("kopf")
+            .exact_size(insets.top + HEADER)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::BAR))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 let r = ui.max_rect();
                 let r = Rect::from_min_max(
                     pos2(r.left() + insets.left + 12.0, r.top() + insets.top),
@@ -160,28 +161,28 @@ impl PrinterApp {
             .response
             .rect;
 
-        self.kb.show(ctx, &*self.bridge.host, insets);
+        self.kb.show(root, &*self.bridge.host, insets);
         // Solange getippt wird, gehört der knappe Platz dem Inhalt.
         let mut content_insets = insets;
         content_insets.top = 0.0;
         if self.kb.visible() {
             content_insets.bottom = 0.0;
         } else if side_nav {
-            self.nav_side(ctx, insets);
+            self.nav_side(root, insets);
             content_insets.left = 0.0;
         } else {
-            self.nav_bottom(ctx, insets);
+            self.nav_bottom(root, insets);
             content_insets.bottom = 0.0;
         }
 
         self.track_webcam();
-        CentralPanel::default().frame(Frame::new().fill(theme::BG)).show(ctx, |ui| {
+        CentralPanel::default().frame(Frame::new().fill(theme::BG)).show(root, |ui| {
             let r = ui.max_rect();
             let r = Rect::from_min_max(
                 pos2(r.left() + content_insets.left + 10.0, r.top()),
                 pos2(r.right() - content_insets.right - 10.0, r.bottom() - content_insets.bottom),
             );
-            ui.allocate_new_ui(UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(Align::Min)), |ui| {
+            ui.scope_builder(UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(Align::Min)), |ui| {
                 ui.set_clip_rect(r.expand2(vec2(10.0, 0.0)));
                 match self.tab {
                     Tab::Dashboard => self.dashboard(ui),
@@ -225,11 +226,14 @@ impl PrinterApp {
         }
     }
 
-    /// Android-Zurück (kommt als Escape an) schließt jeweils die oberste Ebene.
+    /// Android-Zurück (kommt als `BrowserBack` an) und Escape schließen jeweils die oberste Ebene.
     fn handle_back(&mut self, ctx: &Context) {
         let back = ctx.input_mut(|i| {
-            let hit = i.events.iter().any(|e| matches!(e, Event::Key { key: Key::Escape, pressed: true, .. }));
-            i.events.retain(|e| !matches!(e, Event::Key { key: Key::Escape, .. }));
+            let hit = i
+                .events
+                .iter()
+                .any(|e| matches!(e, Event::Key { key: Key::BrowserBack | Key::Escape, pressed: true, .. }));
+            i.events.retain(|e| !matches!(e, Event::Key { key: Key::BrowserBack | Key::Escape, .. }));
             hit
         });
         if !back {
@@ -297,12 +301,12 @@ impl PrinterApp {
         ui.painter().galley(pos2(r.left() + 20.0, r.center().y - 21.0), title, theme::TEXT);
         ui.painter().galley(pos2(r.left() + 20.0, r.center().y + 1.0), sub, color);
         let status_rect = Rect::from_min_size(r.min, vec2(text_w + 20.0, r.height()));
-        ui.interact(status_rect, ui.id().with("status"), Sense::hover())
-            .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, format!("Status: {status}")));
+        ui.interact(status_rect, ui.scope_id().with("status"), Sense::hover())
+            .widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Status: {status}")));
 
         let rect = Rect::from_min_max(pos2(r.right() - STOP_W, r.top() + 4.0), pos2(r.right(), r.bottom() - 4.0));
-        let resp = ui.interact(rect, ui.id().with("not-aus"), Sense::click());
-        resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "NOT-AUS"));
+        let resp = ui.interact(rect, ui.scope_id().with("not-aus"), Sense::click());
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "NOT-AUS"));
         let fill = if resp.is_pointer_button_down_on() { Color32::from_rgb(240, 70, 76) } else { theme::DANGER };
         ui.painter().rect_filled(rect, 8.0, fill);
         ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.5_f32, Color32::from_rgb(255, 150, 150)), StrokeKind::Inside);
@@ -315,9 +319,9 @@ impl PrinterApp {
     }
 
     fn nav_item(&mut self, ui: &mut Ui, rect: Rect, (tab, label, icon): (Tab, &str, Icon)) {
-        let resp = ui.interact(rect, Id::new(("nav", label)), Sense::click());
+        let resp = ui.interact(rect, Id::unique(("nav", label)), Sense::click());
         let selected = self.tab == tab;
-        resp.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, selected, format!("Reiter {label}")));
+        resp.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, format!("Reiter {label}")));
         let color = if selected { theme::ACCENT_TEXT } else { theme::WEAK };
         if selected || resp.is_pointer_button_down_on() {
             let fill = Color32::from_rgb(34, 48, 66);
@@ -330,13 +334,13 @@ impl PrinterApp {
         }
     }
 
-    fn nav_bottom(&mut self, ctx: &Context, insets: theme::Edges) {
-        TopBottomPanel::bottom("nav_unten")
-            .exact_height(NAV_BOTTOM + insets.bottom)
+    fn nav_bottom(&mut self, root: &mut Ui, insets: theme::Edges) {
+        Panel::bottom("nav_unten")
+            .exact_size(NAV_BOTTOM + insets.bottom)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::BAR))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 let r = ui.max_rect();
                 ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0_f32, theme::LINE));
                 let left = r.left() + insets.left;
@@ -348,13 +352,13 @@ impl PrinterApp {
             });
     }
 
-    fn nav_side(&mut self, ctx: &Context, insets: theme::Edges) {
-        SidePanel::left("nav_seite")
-            .exact_width(NAV_SIDE + insets.left)
+    fn nav_side(&mut self, root: &mut Ui, insets: theme::Edges) {
+        Panel::left("nav_seite")
+            .exact_size(NAV_SIDE + insets.left)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(theme::BAR))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 let r = ui.max_rect();
                 ui.painter().vline(r.right(), r.y_range(), Stroke::new(1.0_f32, theme::LINE));
                 let usable = r.height() - insets.bottom;
@@ -369,7 +373,7 @@ impl PrinterApp {
                 if total <= usable + 0.5 {
                     items(ui, r.top());
                 } else {
-                    ScrollArea::vertical().max_height(usable).show(ui, |ui| {
+                    theme::scroll().max_height(usable).show(ui, |ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(NAV_SIDE, total), Sense::hover());
                         items(ui, rect.top());
                     });
@@ -434,7 +438,7 @@ impl PrinterApp {
             let width = (area.width() - 20.0).min(520.0);
             // Neueste zuerst, höchstens drei
             let hidden = open.len().saturating_sub(3);
-            egui::Area::new(Id::new("meldungen"))
+            egui::Area::new(Id::unique("meldungen"))
                 .order(Order::Foreground)
                 .fixed_pos(pos2(area.center().x - width / 2.0, area.top() + 6.0))
                 .constrain(false)
@@ -478,7 +482,7 @@ fn notice(ui: &mut Ui, n: &Notice, width: f32, max_height: f32) -> bool {
     let rows = ((max_height * 0.4 / 20.0) as usize).clamp(2, 14);
     let galley = theme::layout(ui, &n.text, 15.0, theme::TEXT, width - 58.0, rows, Align::Min);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, (galley.size().y + 20.0).max(theme::TOUCH)), Sense::click());
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("Meldung: {}", n.text)));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Meldung: {}", n.text)));
     ui.painter().rect_filled(rect, 8.0, fill);
     ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, line), StrokeKind::Inside);
     let y = rect.center().y - galley.size().y / 2.0;
@@ -489,8 +493,8 @@ fn notice(ui: &mut Ui, n: &Notice, width: f32, max_height: f32) -> bool {
 }
 
 impl eframe::App for PrinterApp {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        self.ui(ctx);
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        PrinterApp::ui(self, ui);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

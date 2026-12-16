@@ -25,6 +25,19 @@ pub const MAX_IMAGE_BYTES: u64 = 40 * 1024 * 1024;
 /// Von Moonraker angenommene Endungen.
 pub const GCODE_EXTENSIONS: [&str; 5] = ["gcode", "g", "gco", "ufp", "nc"];
 
+/// Endungen für WireGuard-Konfigurationen; manche Oberflächen bieten sie als Textdatei an.
+pub const CONF_EXTENSIONS: [&str; 2] = ["conf", "txt"];
+/// Echte Konfigurationen haben wenige hundert Byte.
+pub const MAX_CONF_BYTES: u64 = 64 * 1024;
+
+/// Gewählte WireGuard-Konfigurationsdatei
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickedConf {
+    /// Dateiname ohne Endung, als Vorschlag für den Profilnamen
+    pub name: String,
+    pub text: String,
+}
+
 const TEMP_DIR_PREFIX: &str = "robius-file-picker-";
 
 /// Gewählte G-Code-Datei. Auf Android ist `path` eine temporäre Kopie im Cache der App,
@@ -62,6 +75,15 @@ impl PickedGcode {
 /// Öffnet die Bildauswahl und liefert den Inhalt der gewählten Datei, `None` bei Abbruch.
 pub fn pick_qr_image(cb: impl FnOnce(Result<Option<Vec<u8>>, String>) + Send + 'static) {
     launch(|dialog, done| dialog.pick_image(done), FileDialog::new(), read_image, cb);
+}
+
+/// Öffnet die Dateiauswahl für eine WireGuard-Konfigurationsdatei, `None` bei Abbruch.
+pub fn pick_conf_file(cb: impl FnOnce(Result<Option<PickedConf>, String>) + Send + 'static) {
+    let dialog = FileDialog::new().set_start_location(StartLocation::Downloads);
+    // Wie bei G-Code: Android kennt für .conf keinen eigenen MIME-Typ, geprüft wird nach der Auswahl.
+    #[cfg(not(target_os = "android"))]
+    let dialog = dialog.add_filter("WireGuard", &CONF_EXTENSIONS);
+    launch(|dialog, done| dialog.pick_file(done), dialog, read_conf, cb);
 }
 
 /// Öffnet die Dateiauswahl für G-Code, `None` bei Abbruch.
@@ -126,13 +148,16 @@ fn launch<T: Send + 'static>(
 fn clear_java_exception() {
     let Ok(context) = catch_unwind(ndk_context::android_context) else { return };
     // SAFETY: ndk-context hält die JavaVM des Prozesses; sie lebt bis zum Prozessende.
-    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(context.vm().cast()) }) else { return };
-    // Ohne Verbindung zur VM kann an diesem Thread auch keine Ausnahme anstehen.
-    let Ok(env) = vm.get_env() else { return };
-    if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_describe();
-        let _ = env.exception_clear();
-    }
+    let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
+    // Schlägt fehl, wenn der Thread nicht mit der VM verbunden ist; dann kann auch keine Ausnahme anstehen.
+    // Bewusst ohne neuen Rahmen: bei anstehender Ausnahme sind nur wenige JNI-Aufrufe erlaubt.
+    let _ = vm.with_top_local_frame(|env| -> jni::errors::Result<()> {
+        if env.exception_check() {
+            env.exception_describe();
+            env.exception_clear();
+        }
+        Ok(())
+    });
 }
 
 fn describe(e: &Error) -> String {
@@ -165,15 +190,45 @@ fn read_image(file: PickedFile) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn take_gcode(file: PickedFile) -> Result<PickedGcode, String> {
-    let file_name = match file.display_name() {
+fn read_conf(file: PickedFile) -> Result<PickedConf, String> {
+    let file_name = shown_name(&file);
+    let too_large = || format!("„{file_name}“ ist zu groß für eine WireGuard-Konfiguration");
+    // Vor dem Kopieren prüfen, wie bei G-Code.
+    let ext = Path::new(&file_name).extension().and_then(|e| e.to_str()).unwrap_or_default();
+    if !is_plain_file_name(&file_name) || !CONF_EXTENSIONS.iter().any(|c| c.eq_ignore_ascii_case(ext)) {
+        return Err(format!("„{file_name}“ ist keine WireGuard-Konfigurationsdatei (.conf)"));
+    }
+    if file.size().is_some_and(|s| s > MAX_CONF_BYTES) {
+        return Err(too_large());
+    }
+    let local = to_local(file)?;
+    let mut bytes = Vec::new();
+    // Die Größenangabe des Anbieters ist nicht verlässlich.
+    File::open(local.path())
+        .and_then(|f| f.take(MAX_CONF_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| format!("Die Datei konnte nicht gelesen werden: {e}"))?;
+    if bytes.len() as u64 > MAX_CONF_BYTES {
+        return Err(too_large());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| format!("„{file_name}“ ist keine Textdatei"))?;
+    let name = Path::new(&file_name).file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_owned();
+    Ok(PickedConf { name, text: text.trim_start_matches('\u{feff}').to_owned() })
+}
+
+/// Dateiname, wie ihn das System anzeigt, ohne Pfadanteile.
+fn shown_name(file: &PickedFile) -> String {
+    match file.display_name() {
         Some(name) => name.to_owned(),
         // Letzter Teil einer content://-URI, z. B. `primary%3ADownload%2Fteil.gcode`
         None => {
             let raw = percent_decode(file.file_name().unwrap_or_default());
             raw.rsplit(['/', ':']).next().unwrap_or_default().to_owned()
         }
-    };
+    }
+}
+
+fn take_gcode(file: PickedFile) -> Result<PickedGcode, String> {
+    let file_name = shown_name(&file);
     // Vor dem Kopieren prüfen: die falsche Datei könnte mehrere Gigabyte groß sein.
     check_gcode_name(&file_name)?;
     let local = to_local(file)?;

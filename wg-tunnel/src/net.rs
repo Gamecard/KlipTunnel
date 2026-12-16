@@ -24,8 +24,10 @@ use tokio::sync::{watch, Notify};
 
 use crate::{config::Config, segments::Flows};
 
-const RX_BUFFER: usize = 256 * 1024;
-/// smoltcp 0.11 hat keine Staukontrolle; der Sendepuffer begrenzt deshalb die Datenmenge unterwegs.
+/// smoltcp meldet ein größeres Fenster erst, wenn es sich verdoppelt hat (wie Linux); mit 256 KiB erreichte ein
+/// Download bei 50 ms Laufzeit nur 34 Mbit/s, mit 512 KiB 67.
+const RX_BUFFER: usize = 512 * 1024;
+/// Begrenzt die Datenmenge unterwegs zusätzlich zur Staukontrolle in `segments.rs`.
 const TX_BUFFER: usize = 128 * 1024;
 /// So viele IP-Pakete darf der Stapel höchstens vor dem UDP-Socket aufstauen.
 const TX_QUEUE: usize = 512;
@@ -62,8 +64,8 @@ pub(crate) struct TxToken<'a> {
 }
 
 impl phy::RxToken for RxToken {
-    fn consume<R, F: FnOnce(&mut [u8]) -> R>(mut self, f: F) -> R {
-        f(&mut self.0)
+    fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
+        f(&self.0)
     }
 }
 

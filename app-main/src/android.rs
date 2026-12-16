@@ -9,11 +9,13 @@ use android_activity::AndroidApp;
 use core_types::{Insets, UiBridge, UiHost};
 use jni::{
     errors::Error as JniError,
-    objects::{JObject, JObjectArray, JString, JValue},
-    JNIEnv, JavaVM,
+    jni_sig, jni_str,
+    objects::{JObject, JObjectArray, JString},
+    strings::JNIStr,
+    Env, JValue, JavaVM,
 };
 use printer_ui::PrinterApp;
-use wg_config::{CameraScanner, PickedGcode};
+use wg_config::{CameraScanner, PickedConf, PickedGcode};
 
 use crate::{
     engine,
@@ -105,29 +107,38 @@ struct CachedInsets {
 impl Android {
     /// Führt `f` mit der laufenden Activity aus. Java-Ausnahmen werden protokolliert und gelöscht,
     /// sonst bräche der nächste JNI-Aufruf den Prozess ab.
-    fn with_activity<R>(&self, what: &str, f: impl FnOnce(&mut JNIEnv, &JObject) -> Result<R, JniError>) -> Option<R> {
-        // SAFETY: android-activity liefert einen gültigen JavaVM-Zeiger, der so lange lebt wie der Prozess.
-        let vm = unsafe { JavaVM::from_raw(self.app.vm_as_ptr().cast()) }.ok()?;
-        let mut env = vm.attach_current_thread().ok()?;
+    fn with_activity<R>(&self, what: &str, f: impl FnOnce(&mut Env, &JObject) -> Result<R, JniError>) -> Option<R> {
         let activity = self.app.activity_as_ptr();
         if activity.is_null() {
             return None;
         }
-        // SAFETY: globale Referenz im Besitz von `app`; JObject gibt sie beim Verwerfen nicht frei.
-        let activity = unsafe { JObject::from_raw(activity.cast()) };
-        // Eigener Rahmen: gibt lokale Referenzen auch auf dauerhaft angehängten Threads frei.
-        let result = env.with_local_frame(16, |env| f(env, &activity));
-        if env.exception_check().unwrap_or(false) {
-            let _ = env.exception_describe();
-            let _ = env.exception_clear();
-        }
-        result.map_err(|e| log::warn!("{what}: {e}")).ok()
+        // SAFETY: android-activity liefert einen gültigen JavaVM-Zeiger, der so lange lebt wie der Prozess.
+        let vm = unsafe { JavaVM::from_raw(self.app.vm_as_ptr().cast()) };
+        vm.attach_current_thread(|env| {
+            // SAFETY: globale Referenz im Besitz von `app`; JObject gibt sie beim Verwerfen nicht frei.
+            let activity = unsafe { JObject::from_raw(env, activity.cast()) };
+            // Eigener Rahmen: gibt lokale Referenzen auch auf dauerhaft angehängten Threads frei.
+            let result = env.with_local_frame(16, |env| f(env, &activity));
+            if env.exception_check() {
+                env.exception_describe();
+                env.exception_clear();
+            }
+            result
+        })
+        .map_err(|e| log::warn!("{what}: {e}"))
+        .ok()
     }
 }
 
-fn system_service<'l>(env: &mut JNIEnv<'l>, activity: &JObject, name: &str) -> Result<JObject<'l>, JniError> {
+fn system_service<'l>(env: &mut Env<'l>, activity: &JObject, name: &str) -> Result<JObject<'l>, JniError> {
     let name = env.new_string(name)?;
-    env.call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?.l()
+    env.call_method(
+        activity,
+        jni_str!("getSystemService"),
+        jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+        &[JValue::Object(&name)],
+    )?
+    .l()
 }
 
 impl Android {
@@ -135,16 +146,21 @@ impl Android {
     /// ab target 35 reicht die Inhaltsfläche immer bis an den Bildschirmrand.
     fn query_insets(&self) -> Option<Insets> {
         self.with_activity("Systemränder", |env, activity| {
-            let manager = env.call_method(activity, "getWindowManager", "()Landroid/view/WindowManager;", &[])?.l()?;
+            let manager = env.call_method(activity, jni_str!("getWindowManager"), jni_sig!("()Landroid/view/WindowManager;"), &[])?.l()?;
             let metrics =
-                env.call_method(&manager, "getCurrentWindowMetrics", "()Landroid/view/WindowMetrics;", &[])?.l()?;
-            let insets = env.call_method(&metrics, "getWindowInsets", "()Landroid/view/WindowInsets;", &[])?.l()?;
-            let types = env.call_static_method("android/view/WindowInsets$Type", "systemBars", "()I", &[])?.i()?
-                | env.call_static_method("android/view/WindowInsets$Type", "displayCutout", "()I", &[])?.i()?;
+                env.call_method(&manager, jni_str!("getCurrentWindowMetrics"), jni_sig!("()Landroid/view/WindowMetrics;"), &[])?.l()?;
+            let insets = env.call_method(&metrics, jni_str!("getWindowInsets"), jni_sig!("()Landroid/view/WindowInsets;"), &[])?.l()?;
+            let types = env.call_static_method(jni_str!("android/view/WindowInsets$Type"), jni_str!("systemBars"), jni_sig!("()I"), &[])?.i()?
+                | env.call_static_method(jni_str!("android/view/WindowInsets$Type"), jni_str!("displayCutout"), jni_sig!("()I"), &[])?.i()?;
             let edges =
-                env.call_method(&insets, "getInsets", "(I)Landroid/graphics/Insets;", &[JValue::Int(types)])?.l()?;
-            let mut px = |side| Ok::<_, JniError>(env.get_field(&edges, side, "I")?.i()?.max(0) as u32);
-            Ok(Insets { left: px("left")?, top: px("top")?, right: px("right")?, bottom: px("bottom")? })
+                env.call_method(&insets, jni_str!("getInsets"), jni_sig!("(I)Landroid/graphics/Insets;"), &[JValue::Int(types)])?.l()?;
+            let mut px = |side: &JNIStr| Ok::<_, JniError>(env.get_field(&edges, side, jni_sig!("I"))?.i()?.max(0) as u32);
+            Ok(Insets {
+                left: px(jni_str!("left"))?,
+                top: px(jni_str!("top"))?,
+                right: px(jni_str!("right"))?,
+                bottom: px(jni_str!("bottom"))?,
+            })
         })
     }
 }
@@ -168,20 +184,20 @@ impl UiHost for Android {
     fn clipboard_text(&self) -> Option<String> {
         self.with_activity("Zwischenablage", |env, activity| {
             let clipboard = system_service(env, activity, "clipboard")?;
-            let clip = env.call_method(&clipboard, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?.l()?;
-            if clip.is_null() || env.call_method(&clip, "getItemCount", "()I", &[])?.i()? == 0 {
+            let clip = env.call_method(&clipboard, jni_str!("getPrimaryClip"), jni_sig!("()Landroid/content/ClipData;"), &[])?.l()?;
+            if clip.is_null() || env.call_method(&clip, jni_str!("getItemCount"), jni_sig!("()I"), &[])?.i()? == 0 {
                 return Ok(None);
             }
-            let item = env.call_method(&clip, "getItemAt", "(I)Landroid/content/ClipData$Item;", &[JValue::Int(0)])?.l()?;
+            let item = env.call_method(&clip, jni_str!("getItemAt"), jni_sig!("(I)Landroid/content/ClipData$Item;"), &[JValue::Int(0)])?.l()?;
             let text = env
-                .call_method(&item, "coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;", &[JValue::Object(activity)])?
+                .call_method(&item, jni_str!("coerceToText"), jni_sig!("(Landroid/content/Context;)Ljava/lang/CharSequence;"), &[JValue::Object(activity)])?
                 .l()?;
             if text.is_null() {
                 return Ok(None);
             }
-            let text = JString::from(env.call_method(&text, "toString", "()Ljava/lang/String;", &[])?.l()?);
-            let text: String = env.get_string(&text)?.into();
-            Ok(Some(text))
+            let text = env.call_method(&text, jni_str!("toString"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+            let text = env.cast_local::<JString>(text)?;
+            Ok(Some(text.try_to_string(env)?))
         })
         .flatten()
     }
@@ -191,7 +207,7 @@ impl UiHost for Android {
     }
 
     fn leave_app(&self) {
-        self.with_activity("Zurück", |env, activity| env.call_method(activity, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)])?.z());
+        self.with_activity("Zurück", |env, activity| env.call_method(activity, jni_str!("moveTaskToBack"), jni_sig!("(Z)Z"), &[JValue::Bool(true)])?.z());
     }
 }
 
@@ -202,17 +218,17 @@ impl Platform for Android {
     }
 
     fn has_focus(&self) -> bool {
-        self.with_activity("Fokus", |env, activity| env.call_method(activity, "hasWindowFocus", "()Z", &[])?.z()).unwrap_or(false)
+        self.with_activity("Fokus", |env, activity| env.call_method(activity, jni_str!("hasWindowFocus"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false)
     }
 
     fn network_id(&self) -> Option<i64> {
         self.with_activity("Netzwerk", |env, activity| {
             let manager = system_service(env, activity, "connectivity")?;
-            let network = env.call_method(&manager, "getActiveNetwork", "()Landroid/net/Network;", &[])?.l()?;
+            let network = env.call_method(&manager, jni_str!("getActiveNetwork"), jni_sig!("()Landroid/net/Network;"), &[])?.l()?;
             if network.is_null() {
                 return Ok(None);
             }
-            env.call_method(&network, "getNetworkHandle", "()J", &[])?.j().map(Some)
+            env.call_method(&network, jni_str!("getNetworkHandle"), jni_sig!("()J"), &[])?.j().map(Some)
         })
         .flatten()
     }
@@ -220,7 +236,7 @@ impl Platform for Android {
     fn has_camera_permission(&self) -> bool {
         self.with_activity("Kamerafreigabe", |env, activity| {
             let name = env.new_string(CAMERA_PERMISSION)?;
-            Ok(env.call_method(activity, "checkSelfPermission", "(Ljava/lang/String;)I", &[JValue::Object(&name)])?.i()? == 0)
+            Ok(env.call_method(activity, jni_str!("checkSelfPermission"), jni_sig!("(Ljava/lang/String;)I"), &[JValue::Object(&name)])?.i()? == 0)
         })
         .unwrap_or(false)
     }
@@ -228,11 +244,10 @@ impl Platform for Android {
     fn request_camera_permission(&self) {
         self.with_activity("Kamerafreigabe anfordern", |env, activity| {
             let name = env.new_string(CAMERA_PERMISSION)?;
-            let names: JObjectArray = env.new_object_array(1, "java/lang/String", &name)?;
+            let names = JObjectArray::<JString>::new(env, 1, &name)?;
             env.call_method(
                 activity,
-                "requestPermissions",
-                "([Ljava/lang/String;I)V",
+                jni_str!("requestPermissions"), jni_sig!("([Ljava/lang/String;I)V"),
                 &[JValue::Object(&names), JValue::Int(PERMISSION_REQUEST_CODE)],
             )?
             .v()
@@ -261,6 +276,10 @@ impl Platform for Android {
 
     fn pick_image(&self, done: Box<dyn FnOnce(PickResult<Vec<u8>>) + Send>) {
         wg_config::pick_qr_image(done);
+    }
+
+    fn pick_conf(&self, done: Box<dyn FnOnce(PickResult<PickedConf>) + Send>) {
+        wg_config::pick_conf_file(done);
     }
 
     fn pick_gcode(&self, done: Box<dyn FnOnce(PickResult<PickedGcode>) + Send>) {

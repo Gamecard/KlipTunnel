@@ -162,9 +162,15 @@ pub enum AppCommand {
     ImportWgText { name: String, text: String },
     /// Systemauswahl für ein Bild mit WireGuard-QR-Code öffnen
     PickWgImage,
+    /// Systemauswahl für eine WireGuard-Konfigurationsdatei (.conf) öffnen
+    PickWgFile,
     StartCameraScan,
     StopCameraScan,
     DeleteProfile(String),
+    /// Im lokalen Netz nach Moonraker suchen; das Ergebnis steht in [`AppSnapshot::discovery`]
+    FindPrinters,
+    /// Suchergebnis verwerfen
+    ClearDiscovery,
     /// Systemauswahl für eine G-Code-Datei öffnen und hochladen
     PickGcodeUpload { start_print: bool },
     ClearConsole,
@@ -191,6 +197,32 @@ pub enum ScanState {
     /// Wartet auf die Kamerafreigabe durch den Benutzer
     WaitingForPermission,
     Scanning,
+    Failed(String),
+}
+
+/// Ein im lokalen Netz gefundener Moonraker-Dienst.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundPrinter {
+    /// IP-Adresse
+    pub host: String,
+    pub port: u16,
+    /// Rechnername laut Klipper; leer, wenn er sich nicht abfragen ließ
+    pub name: String,
+    /// Zustand von Klipper laut Moonraker, z. B. `ready`; leer, wenn unbekannt
+    pub state: String,
+    /// Moonraker antwortet, verlangt aber einen API-Schlüssel
+    pub needs_key: bool,
+}
+
+/// Suche nach Druckern im lokalen Netz.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Discovery {
+    #[default]
+    Idle,
+    Searching,
+    /// Abgeschlossen, auch ohne Treffer
+    Finished(Arc<Vec<FoundPrinter>>),
+    /// Suche nicht möglich, z. B. ohne WLAN
     Failed(String),
 }
 
@@ -223,6 +255,7 @@ pub struct AppSnapshot {
     pub upload: Option<UploadProgress>,
     pub webcam_error: Option<String>,
     pub scan: ScanState,
+    pub discovery: Discovery,
     pub notices: Arc<Vec<Notice>>,
 }
 

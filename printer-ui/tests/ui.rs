@@ -9,7 +9,8 @@ use common::*;
 use core_types::*;
 use egui::accesskit::Role;
 use egui::{pos2, vec2, Event, Pos2, Rect, TouchPhase, Vec2};
-use egui_kittest::{kittest::Queryable, Harness};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::Harness;
 use printer_ui::PrinterApp;
 use AppCommand as A;
 use PrinterCommand as P;
@@ -29,14 +30,15 @@ fn print_snap() -> AppSnapshot {
 }
 
 fn bounds(h: &H, role: Role, label: &str) -> Rect {
-    let b = h.get_by_role_and_label(role, label).raw_bounds().expect("Maße");
-    Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32))
+    h.get_by_role_and_label(role, label).rect()
 }
 
 /// Unterkante des Inhalts: Navigation oder Bildschirmtastatur
 fn content_bottom(h: &H) -> f32 {
-    let top = |l: &str| h.query_by_label(l).and_then(|n| n.raw_bounds()).map(|b| b.y0 as f32);
-    top("Taste Fertig").or(top("Reiter Webcam").filter(|y| *y > 300.0)).unwrap_or(h.ctx.screen_rect().bottom())
+    let top = |l: &str| h.query_by_label(l).map(|n| n.rect().top());
+    // Oberste Tastenreihe: „Fertig“ steht je nach Tastatur oben oder unten.
+    let keyboard = h.query_all_by_label_contains("Taste ").map(|n| n.rect().top()).reduce(f32::min);
+    keyboard.or(top("Reiter Webcam").filter(|y| *y > 300.0)).unwrap_or(h.ctx.viewport_rect().bottom())
 }
 
 /// Rollt wie ein Benutzer, bis das Element im sichtbaren Bereich liegt.
@@ -56,7 +58,7 @@ fn reveal(h: &mut H, role: Role, label: &str) {
         };
         h.input_mut().events.push(Event::PointerMoved(pos2(180.0, 200.0)));
         h.step();
-        h.input_mut().events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -by), modifiers: Default::default() });
+        h.input_mut().events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -by), phase: TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() });
         h.run_steps(20);
     }
     panic!("„{label}“ lässt sich nicht in den sichtbaren Bereich rollen");
@@ -64,7 +66,7 @@ fn reveal(h: &mut H, role: Role, label: &str) {
 
 fn tap(h: &mut H, label: &str) {
     reveal(h, Role::Button, label);
-    h.get_by_role_and_label(Role::Button, label).simulate_click();
+    h.get_by_role_and_label(Role::Button, label).click();
     h.run_steps(5);
 }
 
@@ -78,12 +80,22 @@ fn tap_field(h: &mut H, label: &str) {
     reveal(h, role, label);
     // Abstand zum vorigen Tipp, sonst zählt es als Doppeltipp und markiert ein Wort.
     h.run_steps(12);
-    h.get_by_role_and_label(role, label).simulate_click();
+    // Rechts ins Feld tippen, damit die Schreibmarke hinter dem vorhandenen Text steht.
+    let r = h.get_by_role_and_label(role, label).rect();
+    click_at(h, pos2(r.right() - 12.0, r.center().y));
     h.run_steps(6);
 }
 
+fn click_at(h: &mut H, pos: Pos2) {
+    let ev = &mut h.input_mut().events;
+    ev.push(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        ev.push(Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+    }
+}
+
 fn key(h: &mut H, name: &str) {
-    h.get_by_role_and_label(Role::Button, &format!("Taste {name}")).simulate_click();
+    h.get_by_role_and_label(Role::Button, &format!("Taste {name}")).click();
     h.run_steps(2);
 }
 
@@ -96,7 +108,7 @@ fn has_part(h: &H, label: &str) -> bool {
 }
 
 fn enabled(h: &H, label: &str) -> bool {
-    !h.get_by_role_and_label(Role::Button, label).is_disabled()
+    !h.get_by_role_and_label(Role::Button, label).accesskit_node().is_disabled()
 }
 
 /// Tippt auf eine gesperrte Taste; es darf nichts gesendet werden.
@@ -135,9 +147,14 @@ fn swipe(h: &mut H, from: Pos2, by: Vec2) {
     h.run_steps(4);
 }
 
+/// Android-Zurück, wie egui-winit es liefert.
 fn back(h: &mut H) {
+    press(h, egui::Key::BrowserBack);
+}
+
+fn press(h: &mut H, key: egui::Key) {
     for pressed in [true, false] {
-        h.input_mut().events.push(Event::Key { key: egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
+        h.input_mut().events.push(Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() });
     }
     h.run_steps(4);
 }
@@ -161,13 +178,13 @@ fn emergency_stop_from_every_tab() {
             for tab in TABS {
                 let snap = AppSnapshot { link: if connected { LinkState::Connected } else { LinkState::Disconnected }, ..print_snap() };
                 let (mut h, mut e) = harness(size, 2.0, false, true, snap);
-                h.get_by_label(tab).simulate_click();
+                h.get_by_label(tab).click();
                 h.run_steps(4);
                 e.drain();
-                h.get_by_label("NOT-AUS").simulate_click();
+                h.get_by_label("NOT-AUS").click();
                 h.run_steps(4);
                 assert_eq!(e.drain(), [], "erst nach der Rückfrage");
-                h.get_by_label("JETZT STOPPEN").simulate_click();
+                h.get_by_label("JETZT STOPPEN").click();
                 h.run_steps(4);
                 assert_eq!(e.drain(), [A::Printer(P::EmergencyStop)], "{tab}");
                 assert!(!has(&h, "JETZT STOPPEN"));
@@ -181,14 +198,14 @@ fn emergency_stop_with_keyboard_and_dialogs_open() {
     // Offene Tastatur: ein einziger Tipp muss reichen
     for size in [PHONE, LANDSCAPE] {
         let (mut h, mut e) = harness(size, 2.0, false, true, snapshot());
-        h.get_by_label("Reiter Dateien").simulate_click();
+        h.get_by_label("Reiter Dateien").click();
         h.run_steps(3);
-        h.get_all_by_role(Role::TextInput).next().unwrap().simulate_click();
+        h.get_all_by_role(Role::TextInput).next().unwrap().click();
         h.run_steps(5);
         assert!(has(&h, "Taste Fertig"));
-        h.get_by_label("NOT-AUS").simulate_click();
+        h.get_by_label("NOT-AUS").click();
         h.run_steps(4);
-        h.get_by_label("JETZT STOPPEN").simulate_click();
+        h.get_by_label("JETZT STOPPEN").click();
         h.run_steps(4);
         assert_eq!(e.drain(), [A::Printer(P::EmergencyStop)]);
     }
@@ -209,9 +226,9 @@ fn emergency_stop_with_keyboard_and_dialogs_open() {
         }
         tap(&mut h, button);
         e.drain();
-        h.get_by_label("NOT-AUS").simulate_click();
+        h.get_by_label("NOT-AUS").click();
         h.run_steps(4);
-        h.get_by_label("JETZT STOPPEN").simulate_click();
+        h.get_by_label("JETZT STOPPEN").click();
         h.run_steps(4);
         assert_eq!(e.drain(), [A::Printer(P::EmergencyStop)], "{button}");
     }
@@ -363,9 +380,9 @@ fn restart_while_printing_asks_first() {
         assert_eq!(e.drain(), [], "{label} erst nach Rückfrage");
         let confirm = h
             .get_all_by_role(Role::Button)
-            .rfind(|n| n.label().is_some_and(|l| l.to_lowercase().contains("neustart") || l.to_lowercase().contains("neu starten")))
+            .rfind(|n| n.accesskit_node().label().is_some_and(|l| l.to_lowercase().contains("neustart") || l.to_lowercase().contains("neu starten")))
             .unwrap();
-        confirm.simulate_click();
+        confirm.click();
         h.run_steps(4);
         assert_eq!(e.drain(), [A::Printer(want)]);
     }
@@ -388,7 +405,7 @@ fn slider_sends_on_release_and_waits_for_telemetry() {
     let sent = e.drain();
     let [A::Printer(P::SetSpeedPercent(v))] = sent[..] else { panic!("{sent:?}") };
     assert!(v > 115.0 && v <= 200.0, "{v}");
-    let shown = |h: &H| h.get_by_role_and_label(Role::Slider, "Geschwindigkeit").numeric_value().unwrap();
+    let shown = |h: &H| h.get_by_role_and_label(Role::Slider, "Geschwindigkeit").accesskit_node().numeric_value().unwrap();
     // Alte Telemetrie darf den Schieber nicht zurückspringen lassen.
     e.telemetry(|t| t.gcode_move.speed_factor = 1.0);
     h.run_steps(10);
@@ -504,7 +521,7 @@ fn console_input_and_history() {
     let (mut h, mut e) = start(true, snapshot());
     tap(&mut h, TABS[2]);
     let field = h.get_all_by_role(Role::TextInput).next().unwrap();
-    field.simulate_click();
+    field.click();
     h.run_steps(5);
     for k in ["M", "Leerzeichen", "1", "Löschen", "Löschen", "1", "0", "5"] {
         key(&mut h, k);
@@ -538,7 +555,7 @@ fn console_stays_put_when_scrolled_up() {
     assert!(!has(&h, "Zum Ende"));
     h.input_mut().events.push(Event::PointerMoved(pos2(150.0, 400.0)));
     h.step();
-    h.input_mut().events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, 400.0), modifiers: Default::default() });
+    h.input_mut().events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, 400.0), phase: TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Default::default() });
     h.run_steps(30);
     assert!(has(&h, "Zum Ende"));
     let add = |e: &Engine, text: &str| {
@@ -577,7 +594,7 @@ fn macros() {
     }
     sends(&mut h, &mut e, "Ausführen", A::Printer(P::RunMacro { name: "PRINT_START".into(), params: "MATERIAL=PETG".into() }));
 
-    h.get_all_by_role(Role::TextInput).next().unwrap().simulate_click();
+    h.get_all_by_role(Role::TextInput).next().unwrap().click();
     h.run_steps(5);
     for k in ["l", "o", "a", "d"] {
         key(&mut h, k);
@@ -613,7 +630,7 @@ fn files() {
     assert_eq!(e.drain(), []);
     sends(&mut h, &mut e, "Druck starten", A::Printer(P::PrintStart("Deckelaufsatz/kompakt_v4_Ecke_hinten_rechts.gcode".into())));
 
-    h.get_all_by_role(Role::TextInput).next().unwrap().simulate_click();
+    h.get_all_by_role(Role::TextInput).next().unwrap().click();
     h.run_steps(5);
     for k in ["b", "e", "n", "c"] {
         key(&mut h, k);
@@ -727,13 +744,14 @@ fn wireguard_profiles() {
     let (mut h, mut e) = start(true, snapshot());
     tap(&mut h, TABS[4]);
     sends(&mut h, &mut e, "QR-Bild öffnen", A::PickWgImage);
+    sends(&mut h, &mut e, "Datei öffnen", A::PickWgFile);
     tap(&mut h, "Profil Zuhause löschen");
     assert_eq!(e.drain(), []);
     sends(&mut h, &mut e, "Löschen", A::DeleteProfile("Zuhause".into()));
     let other = "Werkstatt mit einem ziemlich langen Profilnamen";
-    let label = h.get_all_by_role(Role::RadioButton).chain(h.get_all_by_role(Role::Button)).filter_map(|n| n.label().map(|l| (n.role(), l))).find(|(_, l)| l.contains(other) && !l.contains("löschen")).unwrap();
+    let label = h.get_all_by_role(Role::RadioButton).chain(h.get_all_by_role(Role::Button)).filter_map(|n| n.accesskit_node().label().map(|l| (n.accesskit_node().role(), l))).find(|(_, l)| l.contains(other) && !l.contains("löschen")).unwrap();
     reveal(&mut h, label.0, &label.1);
-    h.get_by_role_and_label(label.0, &label.1).simulate_click();
+    h.get_by_role_and_label(label.0, &label.1).click();
     h.run_steps(4);
     assert_eq!(e.drain(), [A::SaveSettings(Settings { wg_profile: other.into(), ..snapshot().settings })]);
 }
@@ -841,7 +859,7 @@ fn backspace_repeats_while_held() {
 fn cursor_keys_and_fast_two_finger_typing() {
     let (mut h, _e) = start(true, snapshot());
     tap(&mut h, TABS[3]);
-    h.get_all_by_role(Role::TextInput).next().unwrap().simulate_click();
+    h.get_all_by_role(Role::TextInput).next().unwrap().click();
     h.run_steps(5);
     key(&mut h, "a");
     key(&mut h, "c");
@@ -865,7 +883,7 @@ fn cursor_keys_and_fast_two_finger_typing() {
 fn field_stays_above_keyboard() {
     for size in [PHONE, LANDSCAPE] {
         let (mut h, _e) = harness(size, 2.0, false, true, snapshot());
-        h.get_by_label("Reiter Verbindung").simulate_click();
+        h.get_by_label("Reiter Verbindung").click();
         h.run_steps(4);
         for label in ["IP-Adresse oder Name", "Port", "Webcam-URL", "API-Schlüssel (meist nicht nötig)"] {
             tap_field(&mut h, label);
@@ -882,7 +900,7 @@ fn field_stays_above_keyboard() {
 fn keyboard_can_be_switched_off() {
     let (mut h, _e) = start(false, snapshot());
     tap(&mut h, TABS[3]);
-    h.get_all_by_role(Role::TextInput).next().unwrap().simulate_click();
+    h.get_all_by_role(Role::TextInput).next().unwrap().click();
     h.run_steps(5);
     assert!(!has(&h, "Taste Fertig"));
     h.input_mut().events.push(Event::Text("ben".into()));
@@ -898,7 +916,7 @@ fn back_closes_one_level_at_a_time() {
     tap(&mut h, TABS[4]);
     tap(&mut h, "Text einfügen");
     tap_field(&mut h, "Profilname");
-    h.get_by_label("NOT-AUS").simulate_click();
+    h.get_by_label("NOT-AUS").click();
     h.run_steps(4);
     back(&mut h);
     assert!(!has(&h, "JETZT STOPPEN") && has(&h, "Importieren"));
@@ -907,7 +925,8 @@ fn back_closes_one_level_at_a_time() {
     assert!(!has(&h, "Taste Fertig") && has(&h, "Importieren"));
     back(&mut h);
     assert!(!has(&h, "Importieren") && has(&h, "Trennen"));
-    back(&mut h);
+    // Escape (Hardware-Tastatur) wirkt wie Zurück.
+    press(&mut h, egui::Key::Escape);
     assert!(has(&h, "Home alle"));
     assert_eq!(e.drain(), []);
 }
@@ -950,22 +969,25 @@ fn idle_ui_does_not_repaint() {
 fn buttons_are_big_enough_for_fingers() {
     let check = |h: &H, what: &str| {
         for n in h.query_all_by_role(Role::Button).chain(h.query_all_by_role(Role::TextInput)) {
-            let label = n.label().unwrap_or_default();
-            let Some(b) = n.raw_bounds() else { continue };
-            let (w, hh) = (b.x1 - b.x0, b.y1 - b.y0);
+            let node = n.accesskit_node();
+            let label = node.label().unwrap_or_default();
+            if node.bounding_box().is_none() {
+                continue;
+            }
+            let (w, hh) = (n.rect().width(), n.rect().height());
             // Buchstabentasten: elf nebeneinander sind auf 360 pt Breite nur schmaler möglich.
             let min_w = if label.starts_with("Taste ") { 31.0 } else { 43.9 };
-            let min_h = if n.role() == Role::TextInput { 30.0 } else { 43.9 };
+            let min_h = if node.role() == Role::TextInput { 30.0 } else { 43.9 };
             assert!(w >= min_w && hh >= min_h, "{what}: {label} ist {w:.0}×{hh:.0}");
         }
     };
     for size in [PHONE, vec2(412.0, 915.0), LANDSCAPE, vec2(1280.0, 800.0)] {
         for tab in TABS {
             let (mut h, _e) = harness(size, 2.0, false, true, snapshot());
-            h.get_by_label(tab).simulate_click();
+            h.get_by_label(tab).click();
             h.run_steps(4);
             check(&h, tab);
-            let field = h.query_all_by_role(Role::TextInput).next().map(|n| n.simulate_click());
+            let field = h.query_all_by_role(Role::TextInput).next().map(|n| n.click());
             if field.is_some() {
                 h.run_steps(5);
                 check(&h, tab);
@@ -987,7 +1009,7 @@ fn all_characters_have_glyphs() {
         }
     }
     for font in [egui::FontId::proportional(15.0), egui::FontId::monospace(13.0)] {
-        let missing: String = h.ctx.fonts(|f| chars.iter().filter(|c| !f.has_glyph(&font, **c)).collect());
+        let missing: String = h.ctx.fonts_mut(|f| chars.iter().filter(|c| !f.has_glyph(&font, **c)).collect());
         assert_eq!(missing, "", "{font:?}");
     }
 }
@@ -1000,15 +1022,46 @@ fn extreme_sizes_and_empty_state_do_not_panic() {
             *e.host.insets.lock().unwrap() = Insets { left: 30, top: 40, right: 30, bottom: 40 };
             for tab in TABS {
                 if let Some(n) = h.query_by_label(tab) {
-                    n.simulate_click();
+                    n.click();
                 }
                 h.run_steps(4);
                 if let Some(n) = h.query_all_by_role(Role::TextInput).next() {
-                    n.simulate_click();
+                    n.click();
                 }
                 h.run_steps(5);
                 back(&mut h);
             }
         }
     }
+}
+
+#[test]
+fn printer_search() {
+    let (mut h, mut e) = start(true, AppSnapshot { link: LinkState::Disconnected, ..snapshot() });
+    tap(&mut h, TABS[4]);
+    sends(&mut h, &mut e, "Drucker im WLAN suchen", A::FindPrinters);
+    e.edit(|s| s.discovery = Discovery::Searching);
+    h.run_steps(3);
+    assert!(has(&h, "Suche läuft …"));
+
+    e.edit(|s| s.discovery = Discovery::Finished(Arc::new(Vec::new())));
+    h.run_steps(3);
+    assert!(has_part(&h, "Kein Drucker gefunden"));
+
+    e.edit(|s| s.discovery = Discovery::Failed("Die Suche geht nur im WLAN.".into()));
+    h.run_steps(3);
+    assert!(has(&h, "Die Suche geht nur im WLAN."));
+
+    let found = |name: &str, host: &str, needs_key| FoundPrinter { host: host.into(), port: 7125, name: name.into(), state: "ready".into(), needs_key };
+    e.edit(|s| s.discovery = Discovery::Finished(Arc::new(vec![found("drucker", "192.168.1.44", false), found("", "192.168.1.60", true)])));
+    h.run_steps(3);
+    e.drain();
+    tap(&mut h, "Drucker drucker 192.168.1.44");
+    let want = Settings { host: "192.168.1.44".into(), mode: ConnectionMode::Lan, ..snapshot().settings };
+    assert_eq!(e.drain(), [A::ClearDiscovery, A::SaveSettings(want), A::Connect]);
+
+    // Mit API-Schlüssel wird nur übernommen, nicht verbunden.
+    tap(&mut h, "Drucker Moonraker 192.168.1.60");
+    let commands = e.drain();
+    assert!(matches!(commands.as_slice(), [A::ClearDiscovery, A::SaveSettings(s)] if s.host == "192.168.1.60"), "{commands:?}");
 }

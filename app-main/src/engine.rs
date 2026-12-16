@@ -14,7 +14,7 @@ use tokio::{
     sync::{mpsc, watch},
     task::JoinHandle,
 };
-use wg_config::{PickedGcode, ProfileStore, SettingsStore};
+use wg_config::{PickedConf, PickedGcode, ProfileStore, SettingsStore};
 use wg_tunnel::{HybridConnector, WgTunnel};
 
 use crate::{
@@ -45,6 +45,8 @@ enum Internal {
     Moonraker(u64, MoonrakerEvent),
     WebcamError(u64, Option<String>),
     ImagePicked(PickResult<String>),
+    ConfPicked(PickResult<PickedConf>),
+    Discovered(u64, Vec<FoundPrinter>),
     GcodePicked { result: PickResult<PickedGcode>, start_print: bool },
     QrFound(u64, String),
     CameraStarted(u64, Result<Camera, String>),
@@ -104,6 +106,8 @@ struct Engine {
     scan_generation: u64,
     /// Hochgeladene Dateien am Leben halten, bis der Client fertig ist
     uploads: Vec<(String, PickedGcode)>,
+    /// Zählt Druckersuchen, damit ein verworfenes Ergebnis nicht mehr ankommt
+    discovery_generation: u64,
     notice_id: u64,
     console_history: Vec<ConsoleLine>,
 
@@ -141,6 +145,7 @@ pub fn spawn(data_dir: PathBuf, platform: Arc<dyn Platform>, repaint: Repaint) -
         scan: None,
         scan_generation: 0,
         uploads: Vec::new(),
+        discovery_generation: 0,
         notice_id: 0,
         console_history: Vec::new(),
         foreground: true,
@@ -234,6 +239,17 @@ impl Engine {
                     };
                     let _ = tx.send(Internal::ImagePicked(result));
                 }));
+            }
+            AppCommand::PickWgFile => {
+                let tx = self.internal_tx.clone();
+                self.platform.pick_conf(Box::new(move |result| {
+                    let _ = tx.send(Internal::ConfPicked(result));
+                }));
+            }
+            AppCommand::FindPrinters => self.find_printers(),
+            AppCommand::ClearDiscovery => {
+                self.discovery_generation += 1;
+                self.snap.discovery = Discovery::Idle;
             }
             AppCommand::StartCameraScan => self.start_scan(),
             AppCommand::StopCameraScan => self.stop_scan(ScanState::Idle),
@@ -393,9 +409,21 @@ impl Engine {
             Internal::ImagePicked(Ok(None)) => {}
             Internal::ImagePicked(Err(e)) => self.error(e),
 
+            Internal::ConfPicked(Ok(Some(conf))) => {
+                self.import_profile(&wg_config::sanitize_profile_name(&conf.name), &conf.text);
+            }
+            Internal::ConfPicked(Ok(None)) => {}
+            Internal::ConfPicked(Err(e)) => self.error(e),
+
             Internal::GcodePicked { result: Ok(Some(file)), start_print } => self.upload(file, start_print),
             Internal::GcodePicked { result: Ok(None), .. } => {}
             Internal::GcodePicked { result: Err(e), .. } => self.error(e),
+
+            Internal::Discovered(generation, found) => {
+                if generation == self.discovery_generation {
+                    self.snap.discovery = Discovery::Finished(Arc::new(found));
+                }
+            }
 
             Internal::QrFound(generation, text) => self.handle_qr(generation, text),
             Internal::CameraStarted(generation, result) => {
@@ -525,6 +553,27 @@ impl Engine {
     }
 
     // ───────────── Profile ─────────────
+
+    /// Sucht im WLAN nach Moonraker. Immer direkt, nie durch den Tunnel: dort gibt es keine Nachbarn.
+    fn find_printers(&mut self) {
+        if self.snap.discovery == Discovery::Searching {
+            return;
+        }
+        let hosts = self.platform.lan_hosts();
+        if hosts.is_empty() {
+            self.snap.discovery = Discovery::Failed(
+                "Die Suche geht nur im WLAN. Von unterwegs gilt die Adresse, die der Drucker zu Hause hat.".to_owned(),
+            );
+            return;
+        }
+        self.discovery_generation += 1;
+        self.snap.discovery = Discovery::Searching;
+        let (generation, port, tx) = (self.discovery_generation, self.snap.settings.port, self.internal_tx.clone());
+        tokio::spawn(async move {
+            let found = moonraker_client::discover(Arc::new(HybridConnector::lan()), hosts, port).await;
+            let _ = tx.send(Internal::Discovered(generation, found));
+        });
+    }
 
     fn reload_profiles(&mut self) {
         self.snap.profiles = Arc::new(self.profiles.list().iter().map(WgProfile::summary).collect());

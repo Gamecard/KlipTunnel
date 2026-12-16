@@ -3,7 +3,10 @@ mod common;
 use std::{
     io::ErrorKind,
     net::SocketAddr,
-    sync::{atomic::Ordering::SeqCst, Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering::SeqCst},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -149,6 +152,42 @@ async fn parallel_connections_and_no_leak() {
         t.await.unwrap();
     }
     until(8, "Verbindungen der Gegenstelle geschlossen", || server.ctl.open_connections.load(SeqCst) == 0).await;
+}
+
+/// Die Gegenstelle meldet ein volles Fenster, ihre spätere Freigabe geht verloren: der Upload muss rasch weiterlaufen.
+#[tokio::test(flavor = "multi_thread")]
+async fn lost_window_update() {
+    let (server, tunnel) = setup().await;
+    server.ctl.sink_paused.store(true, SeqCst);
+    let written = Arc::new(AtomicU64::new(0));
+    let w = written.clone();
+    let mut s = tunnel.connect(IP, SINK).await.unwrap();
+    let writer = tokio::spawn(async move {
+        let chunk = vec![7u8; 16384];
+        while w.load(SeqCst) < 4_000_000 {
+            s.write_all(&chunk).await.unwrap();
+            w.fetch_add(chunk.len() as u64, SeqCst);
+        }
+    });
+    // Warten, bis nichts mehr geht: Fenster der Gegenstelle und eigener Sendepuffer sind voll.
+    let mut last = 0;
+    loop {
+        sleep(Duration::from_millis(500)).await;
+        let now = written.load(SeqCst);
+        if now == last {
+            break;
+        }
+        last = now;
+    }
+    server.ctl.offline.store(true, SeqCst);
+    server.ctl.sink_paused.store(false, SeqCst);
+    sleep(Duration::from_millis(300)).await;
+    server.ctl.offline.store(false, SeqCst);
+    let t = Instant::now();
+    until(10, "Upload läuft nach verlorener Fensterfreigabe weiter", || written.load(SeqCst) > last + 500_000).await;
+    println!("Upload nach verlorener Fensterfreigabe weiter nach {:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    writer.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

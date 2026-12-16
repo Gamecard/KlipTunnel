@@ -23,5 +23,5 @@ eframe = { workspace = true, features = ["glow", "android-native-activity"] }
 eframe = { workspace = true, features = ["glow", "x11", "wayland", "accesskit"] }
 
 [dev-dependencies]
-egui_kittest = { version = "0.31", features = ["wgpu", "snapshot"] }
+egui_kittest = { version = "0.38.1", features = ["eframe", "wgpu", "snapshot"] }
 image = { workspace = true }

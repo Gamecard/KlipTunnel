@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use core_types::PrinterTelemetry;
-use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, WidgetInfo, WidgetType};
+use egui::{pos2, vec2, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, WidgetInfo, Role};
 
 use crate::theme;
 
@@ -60,7 +60,7 @@ impl TempHistory {
 
 pub fn show(ui: &mut Ui, history: &TempHistory, now: f64, height: f32) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Image, true, "Temperaturverlauf"));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Temperaturverlauf"));
     if !ui.is_rect_visible(rect) {
         return;
     }

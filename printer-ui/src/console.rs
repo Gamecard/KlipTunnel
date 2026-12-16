@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use core_types::{AppCommand, ConsoleKind, ConsoleLine, MacroInfo, PrinterCommand};
-use egui::{pos2, Color32, FontId, Id, Key, ScrollArea, Ui};
+use egui::{pos2, Color32, FontId, Id, Key, Ui};
 
 use crate::app::PrinterApp;
 use crate::dialogs::Guard;
@@ -165,7 +165,7 @@ impl PrinterApp {
         let compact = self.kb.visible();
 
         let width = ui.available_width();
-        let char_w = ui.fonts(|f| f.glyph_width(&FontId::monospace(FONT), 'M')).max(1.0);
+        let char_w = ui.fonts_mut(|f| f.glyph_width(&FontId::monospace(FONT), 'M')).max(1.0);
         let cols = ((width - 20.0) / char_w).floor().max(8.0) as usize;
         self.console.wrap(&lines, cols);
 
@@ -179,7 +179,7 @@ impl PrinterApp {
                 return;
             }
             ui.spacing_mut().item_spacing.y = 0.0;
-            let mut area = ScrollArea::vertical().id_salt("konsole").auto_shrink(false).stick_to_bottom(true);
+            let mut area = theme::scroll().id_salt("konsole").auto_shrink(false).stick_to_bottom(true);
             if std::mem::take(&mut self.console.jump) {
                 area = area.vertical_scroll_offset(self.console.rows.len() as f32 * ROW);
             }
@@ -187,12 +187,12 @@ impl PrinterApp {
             let out = area.show_rows(ui, ROW, rows.len(), |ui, range| {
                 for row in &rows[range] {
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::hover());
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &row.text));
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &row.text));
                     let font = FontId::monospace(FONT);
                     ui.painter().text(rect.left_top(), egui::Align2::LEFT_TOP, &row.text, font, row.color);
                 }
             });
-            self.console.at_end = out.state.offset.y + out.inner_rect.height() >= out.content_size.y - ROW;
+            self.console.at_end = out.state.clamped_offset().y + out.inner_rect.height() >= out.content_size.y - ROW;
         });
 
         // Schwebende Tasten über der Ausgabe
@@ -211,7 +211,7 @@ impl PrinterApp {
             }
         }
 
-        let id = Id::new("konsole-eingabe");
+        let id = Id::unique("konsole-eingabe");
         let focused = ui.memory(|m| m.has_focus(id));
         if focused {
             // Verlauf auch mit einer angeschlossenen Tastatur
@@ -284,7 +284,7 @@ impl PrinterApp {
         let per_row = (ui.available_width() / 170.0).floor().max(1.0) as usize;
         let per_row = per_row.max(if ui.available_width() >= 310.0 { 2 } else { 1 });
         let h = 60.0;
-        ScrollArea::vertical().id_salt("makros").auto_shrink(false).show_rows(ui, h, found.len().div_ceil(per_row), |ui, range| {
+        theme::scroll().id_salt("makros").auto_shrink(false).show_rows(ui, h, found.len().div_ceil(per_row), |ui, range| {
             for r in range {
                 theme::row(ui, per_row, |ui, i, w| {
                     let Some(m) = found.get(r * per_row + i) else { return };

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use core_types::{AppCommand, GcodeFile, PrinterCommand};
-use egui::{pos2, vec2, Align, ScrollArea, Sense, Ui, WidgetInfo, WidgetType};
+use egui::{pos2, vec2, Align, Sense, Ui, WidgetInfo, Role};
 
 use crate::app::PrinterApp;
 use crate::dialogs::Guard;
@@ -92,7 +92,7 @@ impl PrinterApp {
         let mut chosen = None;
         let order = &self.files.order;
         let h = 58.0;
-        ScrollArea::vertical().id_salt("dateien").auto_shrink(false).show_rows(ui, h, order.len(), |ui, range| {
+        theme::scroll().id_salt("dateien").auto_shrink(false).show_rows(ui, h, order.len(), |ui, range| {
             for &i in &order[range] {
                 if file_row(ui, &files[i], h, connected) {
                     chosen = Some(files[i].path.clone());
@@ -142,7 +142,7 @@ impl PrinterApp {
 fn file_row(ui: &mut Ui, f: &GcodeFile, h: f32, enabled: bool) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), sense);
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, format!("Datei {}", f.path)));
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, format!("Datei {}", f.path)));
     let fill = if resp.is_pointer_button_down_on() { theme::BUTTON } else { theme::CARD };
     ui.painter().rect_filled(rect, 8.0, fill);
     let (dir, name) = match f.path.rsplit_once('/') {
@@ -161,7 +161,7 @@ fn file_row(ui: &mut Ui, f: &GcodeFile, h: f32, enabled: bool) -> bool {
 
 /// Kürzt in der Mitte: bei G-Code-Namen unterscheiden sich oft nur die letzten Zeichen.
 fn middle_ellipsis(ui: &Ui, text: &str, size: f32, color: egui::Color32, width: f32) -> Arc<egui::Galley> {
-    let layout = |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_owned(), egui::FontId::proportional(size), color));
+    let layout = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), egui::FontId::proportional(size), color));
     let full = layout(text);
     if full.size().x <= width {
         return full;

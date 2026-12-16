@@ -18,6 +18,9 @@ mod store;
 pub use camera::{CameraError, CameraScanner};
 pub use conf::{parse_conf, sanitize_profile_name, to_conf, ConfError, ConfErrorKind};
 pub use frame::LumaFrame;
-pub use picker::{pick_gcode_file, pick_qr_image, PickedGcode, GCODE_EXTENSIONS, MAX_IMAGE_BYTES};
+pub use picker::{
+    pick_conf_file, pick_gcode_file, pick_qr_image, PickedConf, PickedGcode, CONF_EXTENSIONS, GCODE_EXTENSIONS, MAX_CONF_BYTES,
+    MAX_IMAGE_BYTES,
+};
 pub use qr::{decode_qr_image, decode_qr_luma, QrError};
 pub use store::{ProfileStore, SettingsStore, StoreError};
